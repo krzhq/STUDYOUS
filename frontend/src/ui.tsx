@@ -3,6 +3,7 @@ import { X, LoaderCircle, LockKeyhole, BookOpen, Check } from "lucide-react";
 import { useI18n } from "./i18n";
 import { useApp } from "./context";
 import type { User } from "./context";
+import { mediaUrl } from "./endpoints";
 export function Modal({
   children,
   onClose,
@@ -54,10 +55,10 @@ export function Avatar({
   user: Pick<User, "avatar" | "name">;
   size?: number;
 }) {
-  return user.avatar?.startsWith("/media/") ? (
+  return user.avatar && /^(https?:\/\/|\/media\/)/.test(user.avatar) ? (
     <img
       className="avatar"
-      src={user.avatar}
+      src={mediaUrl(user.avatar)}
       alt={user.name}
       style={{ width: size, height: size }}
     />

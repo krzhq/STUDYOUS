@@ -10,6 +10,7 @@ from ..schemas import GameIn
 from ..security import teacher, rate_limit
 from ..config import settings
 from ..services.generation import extract, generate
+from ..services.media import media_storage
 
 router = APIRouter(prefix="/api/games", tags=["games"])
 
@@ -77,6 +78,7 @@ async def generate_game(
     rate_limit(db, f"generate:{user.id}", 10, 3600)
     if not settings.ai_api_key:
         raise HTTPException(503, "ai_not_configured")
+    media_storage.ensure_configured()
     extension = Path(file.filename or "").suffix.lower()
     if extension not in (".pdf", ".pptx", ".docx", ".txt"):
         raise HTTPException(422, "invalid_document")
@@ -95,9 +97,15 @@ async def generate_game(
         user_id=user.id,
     )
     presentation_id = uid()
-    path = Path(settings.upload_dir) / "presentations" / (presentation_id + extension)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
+    mime = {
+        ".pdf": "application/pdf",
+        ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".txt": "text/plain",
+    }[extension]
+    path = await media_storage.save(
+        "presentations/" + presentation_id + extension, data, mime
+    )
     presentation = Presentation(
         id=presentation_id,
         user_id=user.id,

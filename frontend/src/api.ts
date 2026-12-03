@@ -1,3 +1,5 @@
+import { apiUrl, websocketUrl } from "./endpoints";
+
 let token = "";
 let gameSocket: WebSocket | null = null;
 export function sendGameInput(
@@ -35,17 +37,18 @@ export class ApiError extends Error {
 }
 export async function refresh() {
   const request = () =>
-    fetch("/api/auth/refresh", { method: "POST", credentials: "include" }).then(
-      async (r) => {
-        if (!r.ok) {
-          token = "";
-          return null;
-        }
-        const data = await r.json();
-        token = data.access_token;
-        return data.user;
-      },
-    );
+    fetch(apiUrl("/auth/refresh"), {
+      method: "POST",
+      credentials: "include",
+    }).then(async (r) => {
+      if (!r.ok) {
+        token = "";
+        return null;
+      }
+      const data = await r.json();
+      token = data.access_token;
+      return data.user;
+    });
   if (!refreshing)
     refreshing = (
       "locks" in navigator
@@ -67,7 +70,7 @@ export async function api(
     headers.set("Content-Type", "application/json");
   let response: Response;
   try {
-    response = await fetch("/api" + path, {
+    response = await fetch(apiUrl(path), {
       ...options,
       headers,
       credentials: "include",
@@ -111,9 +114,7 @@ export function connectEvents(onEvent: (data: any) => void) {
     try {
       const { ticket } = await post("/auth/socket-ticket");
       if (stopped) return;
-      ws = new WebSocket(
-        `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws?ticket=${encodeURIComponent(ticket)}`,
-      );
+      ws = new WebSocket(websocketUrl(ticket));
       ws.onmessage = (e) => onEvent(JSON.parse(e.data));
       ws.onopen = () => {
         gameSocket = ws || null;

@@ -6,27 +6,28 @@ import sys
 import uuid
 from datetime import timedelta
 from pathlib import Path
-from urllib.parse import urlparse
 import psycopg
 from psycopg import sql
 import pytest
 from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from scripts.testing_database import test_database_config as database_config
+
 values = dotenv_values(ROOT / ".env")
-url = urlparse(values["DATABASE_URL"].replace("postgresql+psycopg", "postgresql"))
+admin_args, database_url = database_config(values)
 TEST_DB = "studyous_test_" + uuid.uuid4().hex[:12]
-admin_args = dict(
-    host=url.hostname,
-    port=url.port,
-    user=url.username,
-    password=url.password,
-    dbname="postgres",
-    autocommit=True,
-)
 with psycopg.connect(**admin_args) as conn:
     conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(TEST_DB)))
-os.environ["DATABASE_URL"] = values["DATABASE_URL"].rsplit("/", 1)[0] + "/" + TEST_DB
+os.environ["DATABASE_URL"] = database_url(TEST_DB)
+os.environ["UPLOAD_DIR"] = str(ROOT / ".runtime/test-uploads" / TEST_DB)
+os.environ["STORAGE_BACKEND"] = "local"
+os.environ["FRONTEND_URL"] = ""
+os.environ["COOKIE_SAMESITE"] = "strict"
+os.environ["COOKIE_SECURE"] = "false"
+os.environ["ALLOWED_ORIGINS"] = "http://localhost:8000,http://127.0.0.1:8000"
+os.environ["JWT_SECRET"] = "studyous-isolated-tests-only-secret-32-plus"
 os.environ["AI_API_KEY"] = ""
 os.environ["PYTHONPATH"] = str(ROOT / "backend")
 sys.path.insert(0, str(ROOT / "backend"))
@@ -144,6 +145,239 @@ def test_sql_injection_payloads_stay_data_and_preserve_ownership(client):
         assert (
             saved.name == payload and saved.user_id == user["id"] and not saved.archived
         )
+
+
+def test_render_origins_and_cross_site_cookie_settings(monkeypatch):
+    from app.config import Settings
+
+    config = Settings(
+        _env_file=None,
+        database_url="postgresql://example:example@localhost/test",
+        jwt_secret="test-secret-longer-than-32-characters",
+        allowed_origins="https://studyous.example/ ,https://studyous.example",
+        frontend_url="https://studyous.vercel.app/",
+        cookie_secure=True,
+        cookie_samesite="none",
+    )
+    assert config.cookie_secure is True
+    assert config.origins == [
+        "https://studyous.example",
+        "https://studyous.vercel.app",
+    ]
+    assert "https://evil.example" not in config.origins
+    with pytest.raises(ValueError):
+        Settings(
+            _env_file=None,
+            database_url=config.database_url,
+            jwt_secret=config.jwt_secret,
+            cookie_secure=False,
+            cookie_samesite="none",
+        )
+
+
+def test_supabase_media_uploads_use_server_key_and_public_urls(tmp_path):
+    import asyncio
+    import httpx
+    from fastapi import HTTPException
+    from app.config import settings
+    from app.services.media import MediaStorage
+
+    for secret in ("sb_secret_test_placeholder", "test-service-role-placeholder"):
+        config = settings.model_copy(
+            update={
+                "storage_backend": "supabase",
+                "supabase_url": "https://storage.example",
+                "upload_dir": str(tmp_path),
+            }
+        )
+        from pydantic import SecretStr
+
+        config.supabase_secret_key = SecretStr(secret)
+
+        def handle(request):
+            assert request.headers["apikey"] == secret
+            assert request.content == b"fake-image-data"
+            assert (
+                request.url.path == "/storage/v1/object/studyous-media/avatars/test.jpg"
+            )
+            if secret.startswith("sb_secret_"):
+                assert "authorization" not in request.headers
+            else:
+                assert request.headers["authorization"] == "Bearer " + secret
+            return httpx.Response(200, json={"Key": "avatars/test.jpg"})
+
+        storage = MediaStorage(config, httpx.MockTransport(handle))
+        saved = asyncio.run(
+            storage.save("avatars/test.jpg", b"fake-image-data", "image/jpeg")
+        )
+        assert (
+            saved
+            == "https://storage.example/storage/v1/object/public/studyous-media/avatars/test.jpg"
+        )
+        assert list(tmp_path.iterdir()) == []
+        with pytest.raises(ValueError):
+            storage.public_url("avatars/../private.txt")
+        failing = MediaStorage(
+            config,
+            httpx.MockTransport(
+                lambda request: httpx.Response(503, text="upstream detail")
+            ),
+        )
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(failing.save("avatars/test.jpg", b"x", "image/jpeg"))
+        assert (
+            error.value.status_code == 502
+            and error.value.detail == "storage_unavailable"
+        )
+
+
+def test_media_migration_rewrites_urls_and_preserves_concurrent_avatar_changes(
+    client, tmp_path
+):
+    import zipfile
+    from scripts.migrate_media import files_index, plan_changes, apply_paths
+    from app.services.media import MediaStorage
+    from app.config import settings
+    from app.models import User
+
+    user, headers = register(client)
+    old = "/media/avatars/old.jpg"
+    with SessionLocal() as db:
+        db.get(User, user["id"]).avatar = old
+        db.commit()
+        config = settings.model_copy(update={"supabase_url": "https://storage.example"})
+        changes = [
+            row
+            for row in plan_changes(db, MediaStorage(config))
+            if row["id"] == user["id"]
+        ]
+        assert len(changes) == 1
+        assert apply_paths(db, changes) == 1
+        assert db.get(User, user["id"]).avatar.endswith(
+            "/public/studyous-media/avatars/old.jpg"
+        )
+        db.get(User, user["id"]).avatar = "/media/avatars/new.jpg"
+        db.commit()
+        assert apply_paths(db, changes) == 0
+        assert db.get(User, user["id"]).avatar == "/media/avatars/new.jpg"
+    archive = tmp_path / "uploads.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.writestr("backend/uploads/avatars/old.jpg", b"image")
+        zipped.writestr("backend/uploads/presentations/test.txt", b"lesson")
+    assert set(files_index(archive=archive)) == {
+        "avatars/old.jpg",
+        "presentations/test.txt",
+    }
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.writestr("../../avatars/secret.jpg", b"image")
+    with pytest.raises(ValueError):
+        files_index(archive=archive)
+
+
+def test_database_checks_never_implicitly_use_supabase(monkeypatch):
+    monkeypatch.delenv("TEST_DATABASE_URL", raising=False)
+    args, uri = database_config(
+        {
+            "DATABASE_URL": "postgresql://postgres:not-a-real-password@project.supabase.co/postgres",
+            "POSTGRES_PASSWORD": "local-placeholder",
+        }
+    )
+    assert args["host"] == "127.0.0.1" and args["port"] == "5433"
+    assert "/studyous_test_example" in uri("studyous_test_example")
+    monkeypatch.setenv(
+        "TEST_DATABASE_URL",
+        "postgresql://test_user:p%40ss@127.0.0.1:5433/postgres?sslmode=disable",
+    )
+    args, uri = database_config({})
+    assert args["password"] == "p@ss" and args["sslmode"] == "disable"
+    assert uri("studyous_test_example").endswith(
+        "/studyous_test_example?sslmode=disable"
+    )
+
+
+def test_avatar_storage_url_is_persisted_only_after_upload(client, monkeypatch):
+    import io
+    import httpx
+    from PIL import Image
+    from pydantic import SecretStr
+    from app.config import settings
+    from app.models import User
+    from app.routers import social
+    from app.services.media import MediaStorage
+
+    user, headers = register(client)
+    image = io.BytesIO()
+    Image.new("RGB", (16, 16)).save(image, "PNG")
+    config = settings.model_copy(
+        update={
+            "storage_backend": "supabase",
+            "supabase_url": "https://storage.example",
+            "supabase_secret_key": SecretStr("sb_secret_test_only"),
+        }
+    )
+    monkeypatch.setattr(
+        social,
+        "media_storage",
+        MediaStorage(config, httpx.MockTransport(lambda request: httpx.Response(200))),
+    )
+    saved = client.post(
+        "/api/profile/avatar",
+        headers=headers,
+        files={"file": ("avatar.png", image.getvalue(), "image/png")},
+    )
+    assert saved.status_code == 200
+    avatar_url = saved.json()["avatar"]
+    assert avatar_url.startswith(
+        "https://storage.example/storage/v1/object/public/studyous-media/avatars/"
+    )
+    monkeypatch.setattr(
+        social,
+        "media_storage",
+        MediaStorage(config, httpx.MockTransport(lambda request: httpx.Response(503))),
+    )
+    failed = client.post(
+        "/api/profile/avatar",
+        headers=headers,
+        files={"file": ("avatar.png", image.getvalue(), "image/png")},
+    )
+    assert failed.status_code == 502
+    with SessionLocal() as db:
+        assert db.get(User, user["id"]).avatar == avatar_url
+
+
+def test_missing_storage_configuration_blocks_ai_before_generation(client, monkeypatch):
+    from app.config import settings
+    from app.routers import games
+    from app.services.media import MediaStorage
+
+    user, headers = register(client, "teacher")
+    monkeypatch.setattr(settings, "ai_api_key", "test-only-not-a-real-key")
+    monkeypatch.setattr(
+        games,
+        "media_storage",
+        MediaStorage(
+            settings.model_copy(
+                update={"storage_backend": "supabase", "supabase_url": ""}
+            )
+        ),
+    )
+
+    async def forbidden_generation(*args, **kwargs):
+        raise AssertionError(
+            "AI must not be called without working media configuration"
+        )
+
+    monkeypatch.setattr(games, "generate", forbidden_generation)
+    response = client.post(
+        "/api/games/generate",
+        headers=headers,
+        data={"count": 3, "mode": "quiz"},
+        files={"file": ("lesson.txt", b"A lesson about geometry.", "text/plain")},
+    )
+    assert (
+        response.status_code == 503
+        and response.json()["detail"] == "storage_not_configured"
+    )
 
 
 def test_supabase_connection_uri_uses_existing_psycopg_driver():

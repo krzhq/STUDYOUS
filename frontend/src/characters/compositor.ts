@@ -9,6 +9,7 @@ import {
   FRAME_COUNT,
 } from "./types";
 import { loadAwardParts } from "../games/awards";
+import { apiUrl } from "../endpoints";
 
 let catalogPromise: Promise<CharacterCatalog> | undefined,
   assetsPromise: Promise<Assets> | undefined;
@@ -43,7 +44,7 @@ function boundedSet<T>(
   cache.set(key, value);
 }
 export function getCharacterCatalog() {
-  catalogPromise ??= fetch("/api/characters/catalog")
+  catalogPromise ??= fetch(apiUrl("/characters/catalog"))
     .then((r) => {
       if (!r.ok) throw Error("character_catalog_unavailable");
       return r.json();

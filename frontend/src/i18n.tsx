@@ -848,6 +848,16 @@ const rows: Record<string, [string, string, string]> = {
     "Choose a JPG, PNG, or WebP image up to 3 MB.",
     "3 МБ дейінгі JPG, PNG немесе WebP таңдаңыз.",
   ],
+  storage_not_configured: [
+    "Хранилище файлов ещё не настроено.",
+    "File storage is not configured yet.",
+    "Файл қоймасы әлі бапталмаған.",
+  ],
+  storage_unavailable: [
+    "Не удалось сохранить файл. Попробуйте ещё раз.",
+    "Could not save the file. Please try again.",
+    "Файл сақталмады. Қайталап көріңіз.",
+  ],
   unknown_error: [
     "Что-то пошло не так. Попробуйте ещё раз.",
     "Something went wrong. Please try again.",

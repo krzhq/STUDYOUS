@@ -11,5 +11,6 @@ email-validator>=2.2
 httpx>=0.28,<1
 pypdf>=5,<7
 python-pptx>=1.0,<2
+Pillow>=10,<14
 tiktoken>=0.9,<1
 pytest>=8,<10

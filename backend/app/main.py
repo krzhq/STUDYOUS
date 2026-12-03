@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -18,6 +18,7 @@ from .models import Credential, Player, Room, now
 from .routers import auth, characters, feedback, games, rooms, social, study
 from .schemas import MovementIn
 from .security import digest
+from .services.media import media_storage
 from .services.realtime import hub
 from .services.rooms import (
     broadcast,
@@ -70,7 +71,7 @@ async def lifespan(app):
 app = FastAPI(title="Studyous", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.allowed_origins.split(","),
+    allow_origins=settings.origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
@@ -81,7 +82,7 @@ app.add_middleware(
 async def headers(request: Request, call_next):
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         origin = request.headers.get("origin")
-        if origin and origin not in settings.allowed_origins.split(","):
+        if origin and origin not in settings.origins:
             return JSONResponse({"detail": "origin_denied"}, status_code=403)
     size = request.headers.get("content-length")
     if size and (not size.isdigit() or int(size) > 16 * 1024 * 1024):
@@ -92,7 +93,7 @@ async def headers(request: Request, call_next):
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws: wss:; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+        f"default-src 'self'; img-src 'self' data: blob: {settings.supabase_url}; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws: wss:; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
     )
     if request.url.path.startswith("/api"):
         response.headers["Cache-Control"] = "no-store"
@@ -120,7 +121,7 @@ def health():
 
 @app.websocket("/ws")
 async def websocket(ws: WebSocket):
-    if ws.headers.get("origin") not in settings.allowed_origins.split(","):
+    if ws.headers.get("origin") not in settings.origins:
         await ws.close(code=1008)
         return
     with SessionLocal() as db:
@@ -188,11 +189,23 @@ async def websocket(ws: WebSocket):
         await broadcast_presence(user_id)
 
 
-avatar_dir = Path(settings.upload_dir) / "avatars"
-avatar_dir.mkdir(parents=True, exist_ok=True)
-app.mount("/media/avatars", StaticFiles(directory=avatar_dir), name="avatars")
+if settings.storage_backend == "local":
+    avatar_dir = Path(settings.upload_dir) / "avatars"
+    avatar_dir.mkdir(parents=True, exist_ok=True)
+    app.mount("/media/avatars", StaticFiles(directory=avatar_dir), name="avatars")
+else:
+
+    @app.get("/media/{category}/{filename}", include_in_schema=False)
+    def legacy_media(category: str, filename: str):
+        try:
+            url = media_storage.public_url(category + "/" + filename)
+        except ValueError:
+            raise HTTPException(404, "not_found") from None
+        return RedirectResponse(url, status_code=307)
+
+
 dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
-if dist.exists():
+if settings.serve_frontend and dist.exists():
     app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
 
     @app.get("/{path:path}")

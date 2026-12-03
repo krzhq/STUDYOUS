@@ -1,5 +1,4 @@
 import io
-from pathlib import Path
 from datetime import timedelta, datetime, time
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
@@ -21,7 +20,7 @@ from ..models import (
 )
 from ..schemas import FriendIn
 from ..security import current_user, public_user, rate_limit
-from ..config import settings
+from ..services.media import media_storage
 from ..services.study import elapsed
 from ..services.realtime import hub
 
@@ -249,11 +248,12 @@ async def avatar(
         image = image.convert("RGB")
         image.thumbnail((256, 256))
         filename = uid() + ".jpg"
-        path = Path(settings.upload_dir) / "avatars" / filename
-        path.parent.mkdir(parents=True, exist_ok=True)
-        image.save(path, "JPEG", quality=88)
+        output = io.BytesIO()
+        image.save(output, "JPEG", quality=88)
     except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
         raise HTTPException(422, "invalid_image")
-    user.avatar = "/media/avatars/" + filename
+    user.avatar = await media_storage.save(
+        "avatars/" + filename, output.getvalue(), "image/jpeg"
+    )
     db.commit()
     return public_user(user)

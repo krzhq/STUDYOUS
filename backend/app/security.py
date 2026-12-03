@@ -95,7 +95,7 @@ def issue_credential(db, user_id, kind="refresh"):
 
 def safe_origin(request: Request):
     origin = request.headers.get("origin")
-    if origin and origin not in settings.allowed_origins.split(","):
+    if origin and origin not in settings.origins:
         raise HTTPException(403, "origin_denied")
 
 

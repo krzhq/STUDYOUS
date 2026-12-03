@@ -31,7 +31,7 @@ def tokens(db, user, response):
         raw,
         httponly=True,
         secure=settings.cookie_secure,
-        samesite="strict",
+        samesite=settings.cookie_samesite,
         max_age=2592000,
         path="/api/auth",
     )
@@ -110,7 +110,13 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
         )
     )
     db.commit()
-    response.delete_cookie("studyous_refresh", path="/api/auth")
+    response.delete_cookie(
+        "studyous_refresh",
+        path="/api/auth",
+        secure=settings.cookie_secure,
+        httponly=True,
+        samesite=settings.cookie_samesite,
+    )
     return {"ok": True}
 
 

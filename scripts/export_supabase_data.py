@@ -188,7 +188,7 @@ counts = "\n".join(f"- `{table}`: {original[table][0]}" for table in tables)
 2. В SQL Editor от имени `postgres` выполните ВЕСЬ `supabase_data.sql` из этой папки.
 3. Подключите FastAPI к Supabase через `DATABASE_URL`, как описано в `SUPABASE_SETUP.md`.
 4. Войдите на сайте Studyous со старой почтой и паролем. Это НЕ Supabase Auth: пользователи находятся в `public.users`, а не `auth.users`.
-5. Если есть `uploads.zip`, распакуйте его на постоянный диск backend, сохранив папку `backend/uploads/` (или в настроенный `UPLOAD_DIR`). В архиве {file_count} файлов. SQL Editor не загружает файлы в Storage.
+5. Если есть `uploads.zip`, перенесите его в Supabase Storage через `scripts/migrate_media.py --zip ПУТЬ_К_АРХИВУ`, затем повторите с `--apply` (см. `DEPLOYMENT.md`). В архиве {file_count} файлов. SQL Editor не загружает файлы в Storage; скрипт обновляет ссылки в БД.
 
 Все данные проверены восстановлением в отдельную локальную базу: содержимое каждой строки совпало. Рабочая база не изменялась. Импорт отменится целиком, если в целевых таблицах уже есть записи. Не запускайте поверх новых регистраций.
 

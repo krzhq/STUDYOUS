@@ -1,0 +1,15 @@
+{
+  "name": "studyous-monorepo",
+  "private": true,
+  "version": "1.0.0",
+  "workspaces": ["frontend"],
+  "engines": { "node": "24.x" },
+  "scripts": {
+    "build": "npm run build --workspace frontend",
+    "dev": "npm run dev --workspace frontend",
+    "test": "python -m pytest backend/tests -q",
+    "test:browser": "python scripts/browser_check.py",
+    "test:games": "python scripts/browser_check.py --games",
+    "test:characters": "python scripts/browser_check.py --characters"
+  }
+}

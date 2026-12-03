@@ -1,0 +1,8 @@
+Tool: built-in image_gen (not API/CLI).
+Saved assets: frontend/public/focus-objects.png and frontend/public/focus-melted.png.
+
+focus-objects.png:
+Use case: product-mockup. Asset type: website focus timer animation sprite atlas. Create one 1536x1024 editorial studio product photograph sheet on solid white background. Exactly two side-by-side isolated objects with ample space: left a tall ivory pillar candle unlit with melted wax detail, no flame; right an elegant clear cylindrical low drinking glass half-filled with crystal clear water and three large realistic ice cubes visible above water. Both objects photographed front-on at table height, complete objects visible, same scale, soft natural studio lighting and delicate contact shadows. Quiet premium minimalist photography, detailed wax texture and glass refraction. No text, no labels, no decoration, no borders, no fire. Objects strictly centered in their own half for later CSS cropping.
+
+focus-melted.png (edit of focus-objects.png):
+Use case: precise-object-edit. Edit target: this two-object studio photograph atlas. Change ONLY the contents inside the glass on the right: all ice cubes have completely melted into crystal-clear water, water surface slightly higher than before. Keep exact glass silhouette, rim, lighting, perspective, background, size, position, and crop unchanged. Keep entire candle on the left unchanged. No ice, no bubbles, no text. This image will be crossfaded with original for a realistic ice-melting timer.

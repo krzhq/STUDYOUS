@@ -1,0 +1,3055 @@
+{
+  "version": 1,
+  "frameWidth": 128,
+  "frameHeight": 160,
+  "frameCount": 10,
+  "atlases": {
+    "bodies": {
+      "url": "/wardrobe/bodies.png",
+      "columns": 2,
+      "rows": 1
+    },
+    "hair-m": {
+      "url": "/wardrobe/hair-m.png",
+      "columns": 4,
+      "rows": 4
+    },
+    "hair-f": {
+      "url": "/wardrobe/hair-f.png",
+      "columns": 4,
+      "rows": 4
+    },
+    "eyes": {
+      "url": "/wardrobe/eyes.png",
+      "columns": 4,
+      "rows": 3
+    },
+    "eyes-m": {
+      "url": "/wardrobe/eyes-m.png",
+      "columns": 3,
+      "rows": 2
+    },
+    "expressions": {
+      "url": "/wardrobe/expressions.png",
+      "columns": 4,
+      "rows": 4
+    },
+    "tops": {
+      "url": "/wardrobe/tops.png",
+      "columns": 4,
+      "rows": 4
+    },
+    "bottoms": {
+      "url": "/wardrobe/bottoms.png",
+      "columns": 4,
+      "rows": 3
+    },
+    "shoes": {
+      "url": "/wardrobe/shoes.png",
+      "columns": 4,
+      "rows": 2
+    },
+    "equipment": {
+      "url": "/wardrobe/equipment.png",
+      "columns": 2,
+      "rows": 2
+    },
+    "accessories": {
+      "url": "/wardrobe/accessories.png",
+      "columns": 4,
+      "rows": 6
+    }
+  },
+  "groups": {
+    "body": [
+      {
+        "id": "masculine",
+        "name": {
+          "ru": "Тип A",
+          "en": "Type A",
+          "kz": "A түрі"
+        },
+        "atlas": "bodies",
+        "index": 0,
+        "rect": [
+          26,
+          6,
+          76,
+          150
+        ],
+        "trim": true
+      },
+      {
+        "id": "feminine",
+        "name": {
+          "ru": "Тип B",
+          "en": "Type B",
+          "kz": "B түрі"
+        },
+        "atlas": "bodies",
+        "index": 1,
+        "rect": [
+          26,
+          6,
+          76,
+          150
+        ],
+        "trim": true
+      }
+    ],
+    "hair": [
+      {
+        "id": "hair-m-00",
+        "name": {
+          "ru": "Curtain bangs",
+          "en": "Curtain bangs",
+          "kz": "Curtain bangs"
+        },
+        "atlas": "hair-m",
+        "index": 0,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "masculine",
+        "hairFit": [
+          31,
+          71,
+          65,
+          15,
+          12
+        ],
+        "scalpFit": true
+      },
+      {
+        "id": "hair-m-01",
+        "name": {
+          "ru": "Middle part",
+          "en": "Middle part",
+          "kz": "Middle part"
+        },
+        "atlas": "hair-m",
+        "index": 1,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "masculine",
+        "hairFit": [
+          32,
+          67,
+          60,
+          15,
+          12
+        ],
+        "scalpFit": true
+      },
+      {
+        "id": "hair-m-02",
+        "name": {
+          "ru": "Buzz cut",
+          "en": "Buzz cut",
+          "kz": "Buzz cut"
+        },
+        "atlas": "hair-m",
+        "index": 2,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "masculine",
+        "hairFit": [
+          28,
+          71,
+          55,
+          20,
+          12
+        ],
+        "scalpFit": true
+      },
+      {
+        "id": "hair-m-03",
+        "name": {
+          "ru": "Текстурный кроп",
+          "en": "Textured crop",
+          "kz": "Текстуралы кроп"
+        },
+        "atlas": "hair-m",
+        "index": 3,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "masculine",
+        "hairFit": [
+          29,
+          72,
+          60,
+          12,
+          12
+        ],
+        "scalpFit": true
+      },
+      {
+        "id": "hair-m-04",
+        "name": {
+          "ru": "Боковая чёлка",
+          "en": "Side-swept fringe",
+          "kz": "Қиғаш кекіл"
+        },
+        "atlas": "hair-m",
+        "index": 4,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "masculine",
+        "hairFit": [
+          33,
+          71,
+          65,
+          10,
+          12
+        ],
+        "scalpFit": true
+      },
+      {
+        "id": "hair-m-05",
+        "name": {
+          "ru": "Короткие кудри",
+          "en": "Short curls",
+          "kz": "Қысқа бұйра"
+        },
+        "atlas": "hair-m",
+        "index": 5,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "masculine",
+        "hairFit": [
+          28,
+          72,
+          55,
+          10,
+          12
+        ],
+        "scalpFit": true
+      },
+      {
+        "id": "hair-m-06",
+        "name": {
+          "ru": "Афро",
+          "en": "Afro",
+          "kz": "Афро"
+        },
+        "atlas": "hair-m",
+        "index": 6,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "masculine",
+        "hairFit": [
+          31,
+          67,
+          55,
+          6,
+          6
+        ],
+        "scalpFit": true
+      },
+      {
+        "id": "hair-m-07",
+        "name": {
+          "ru": "Андеркат",
+          "en": "Undercut",
+          "kz": "Андеркат"
+        },
+        "atlas": "hair-m",
+        "index": 7,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "masculine",
+        "hairFit": [
+          33,
+          73,
+          65,
+          10,
+          12
+        ],
+        "scalpFit": true
+      },
+      {
+        "id": "hair-m-08",
+        "name": {
+          "ru": "Помпадур",
+          "en": "Pompadour",
+          "kz": "Помпадур"
+        },
+        "atlas": "hair-m",
+        "index": 8,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "masculine",
+        "hairFit": [
+          29,
+          72,
+          55,
+          12,
+          8
+        ],
+        "scalpFit": true
+      },
+      {
+        "id": "hair-m-09",
+        "name": {
+          "ru": "Маллет",
+          "en": "Mullet",
+          "kz": "Маллет"
+        },
+        "atlas": "hair-m",
+        "index": 9,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "masculine",
+        "hairFit": [
+          30,
+          70,
+          55,
+          9,
+          12
+        ],
+        "scalpFit": true
+      },
+      {
+        "id": "hair-m-10",
+        "name": {
+          "ru": "Шегги",
+          "en": "Shag",
+          "kz": "Шегги"
+        },
+        "atlas": "hair-m",
+        "index": 10,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "masculine",
+        "hairFit": [
+          31,
+          68,
+          65,
+          11,
+          12
+        ],
+        "scalpFit": true
+      },
+      {
+        "id": "hair-m-11",
+        "name": {
+          "ru": "Короткие локи",
+          "en": "Short locs",
+          "kz": "Қысқа локтар"
+        },
+        "atlas": "hair-m",
+        "index": 11,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "masculine",
+        "hairFit": [
+          30,
+          71,
+          65,
+          10,
+          12
+        ],
+        "scalpFit": true
+      },
+      {
+        "id": "hair-m-12",
+        "name": {
+          "ru": "Самурайский пучок",
+          "en": "Samurai bun",
+          "kz": "Самурай түйіні"
+        },
+        "atlas": "hair-m",
+        "index": 12,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "masculine",
+        "hairFit": [
+          38,
+          65,
+          60,
+          3,
+          3
+        ],
+        "scalpFit": true
+      },
+      {
+        "id": "hair-m-13",
+        "name": {
+          "ru": "Волнистый bro flow",
+          "en": "Wavy bro flow",
+          "kz": "Толқынды bro flow"
+        },
+        "atlas": "hair-m",
+        "index": 13,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "masculine",
+        "hairFit": [
+          32,
+          70,
+          60,
+          9,
+          12
+        ],
+        "scalpFit": true
+      },
+      {
+        "id": "hair-m-14",
+        "name": {
+          "ru": "Длинные прямые",
+          "en": "Long straight",
+          "kz": "Ұзын тік шаш"
+        },
+        "atlas": "hair-m",
+        "index": 14,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "masculine",
+        "hairFit": [
+          33,
+          64,
+          60,
+          8,
+          12
+        ],
+        "scalpFit": false
+      },
+      {
+        "id": "hair-m-15",
+        "name": {
+          "ru": "Аниме-шипы",
+          "en": "Anime spikes",
+          "kz": "Аниме шаш"
+        },
+        "atlas": "hair-m",
+        "index": 15,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "masculine",
+        "hairFit": [
+          31,
+          70,
+          65,
+          7,
+          7
+        ],
+        "scalpFit": true
+      },
+      {
+        "id": "hair-f-00",
+        "name": {
+          "ru": "Длинный middle part",
+          "en": "Long center part",
+          "kz": "Ұзын middle part"
+        },
+        "atlas": "hair-f",
+        "index": 0,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "feminine",
+        "hairFit": [
+          38,
+          65,
+          45,
+          6,
+          12
+        ],
+        "scalpFit": false
+      },
+      {
+        "id": "hair-f-01",
+        "name": {
+          "ru": "Длинные волны",
+          "en": "Long waves",
+          "kz": "Ұзын толқындар"
+        },
+        "atlas": "hair-f",
+        "index": 1,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "feminine",
+        "hairFit": [
+          38,
+          65,
+          45,
+          5,
+          12
+        ],
+        "scalpFit": false
+      },
+      {
+        "id": "hair-f-02",
+        "name": {
+          "ru": "Каре",
+          "en": "Blunt bob",
+          "kz": "Каре"
+        },
+        "atlas": "hair-f",
+        "index": 2,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "feminine",
+        "hairFit": [
+          34,
+          67,
+          50,
+          12,
+          12
+        ],
+        "scalpFit": false
+      },
+      {
+        "id": "hair-f-03",
+        "name": {
+          "ru": "Асимметричное каре",
+          "en": "Angled bob",
+          "kz": "Асимметриялық каре"
+        },
+        "atlas": "hair-f",
+        "index": 3,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "feminine",
+        "hairFit": [
+          37,
+          69,
+          55,
+          9,
+          12
+        ],
+        "scalpFit": false
+      },
+      {
+        "id": "hair-f-04",
+        "name": {
+          "ru": "Каре с чёлкой-шторкой",
+          "en": "Curtain bob",
+          "kz": "Кекілді каре"
+        },
+        "atlas": "hair-f",
+        "index": 4,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "feminine",
+        "hairFit": [
+          35,
+          68,
+          55,
+          9,
+          12
+        ],
+        "scalpFit": false
+      },
+      {
+        "id": "hair-f-05",
+        "name": {
+          "ru": "Пикси",
+          "en": "Pixie",
+          "kz": "Пикси"
+        },
+        "atlas": "hair-f",
+        "index": 5,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "feminine",
+        "hairFit": [
+          32,
+          69,
+          55,
+          9,
+          12
+        ],
+        "scalpFit": true
+      },
+      {
+        "id": "hair-f-06",
+        "name": {
+          "ru": "Высокий хвост",
+          "en": "High ponytail",
+          "kz": "Биік құйрық"
+        },
+        "atlas": "hair-f",
+        "index": 6,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "feminine",
+        "hairFit": [
+          22,
+          56,
+          55,
+          3,
+          3
+        ],
+        "scalpFit": false
+      },
+      {
+        "id": "hair-f-07",
+        "name": {
+          "ru": "Низкий хвост",
+          "en": "Low ponytail",
+          "kz": "Төмен құйрық"
+        },
+        "atlas": "hair-f",
+        "index": 7,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "feminine",
+        "hairFit": [
+          29,
+          59,
+          55,
+          9,
+          12
+        ],
+        "scalpFit": false
+      },
+      {
+        "id": "hair-f-08",
+        "name": {
+          "ru": "Два хвостика",
+          "en": "Pigtails",
+          "kz": "Қос құйрық"
+        },
+        "atlas": "hair-f",
+        "index": 8,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "feminine",
+        "hairFit": [
+          36,
+          65,
+          60,
+          10,
+          8
+        ],
+        "scalpFit": false
+      },
+      {
+        "id": "hair-f-09",
+        "name": {
+          "ru": "Коса-корона",
+          "en": "Braided crown",
+          "kz": "Өрілген тәж"
+        },
+        "atlas": "hair-f",
+        "index": 9,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "feminine",
+        "hairFit": [
+          35,
+          68,
+          50,
+          6,
+          12
+        ],
+        "scalpFit": false
+      },
+      {
+        "id": "hair-f-10",
+        "name": {
+          "ru": "Длинная коса",
+          "en": "Long braid",
+          "kz": "Ұзын бұрым"
+        },
+        "atlas": "hair-f",
+        "index": 10,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "feminine",
+        "hairFit": [
+          30,
+          61,
+          50,
+          3,
+          12
+        ],
+        "scalpFit": false
+      },
+      {
+        "id": "hair-f-11",
+        "name": {
+          "ru": "Два пучка",
+          "en": "Space buns",
+          "kz": "Қос түйін"
+        },
+        "atlas": "hair-f",
+        "index": 11,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "feminine",
+        "hairFit": [
+          35,
+          67,
+          60,
+          5,
+          3
+        ],
+        "scalpFit": false
+      },
+      {
+        "id": "hair-f-12",
+        "name": {
+          "ru": "Кудри до плеч",
+          "en": "Shoulder curls",
+          "kz": "Иыққа дейінгі бұйра"
+        },
+        "atlas": "hair-f",
+        "index": 12,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "feminine",
+        "hairFit": [
+          35,
+          67,
+          55,
+          9,
+          12
+        ],
+        "scalpFit": false
+      },
+      {
+        "id": "hair-f-13",
+        "name": {
+          "ru": "Афро-пучок",
+          "en": "Afro puff",
+          "kz": "Афро түйін"
+        },
+        "atlas": "hair-f",
+        "index": 13,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "feminine",
+        "hairFit": [
+          35,
+          66,
+          55,
+          2,
+          3
+        ],
+        "scalpFit": false
+      },
+      {
+        "id": "hair-f-14",
+        "name": {
+          "ru": "Вулфкат",
+          "en": "Wolf cut",
+          "kz": "Вулфкат"
+        },
+        "atlas": "hair-f",
+        "index": 14,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "feminine",
+        "hairFit": [
+          33,
+          64,
+          55,
+          8,
+          12
+        ],
+        "scalpFit": true
+      },
+      {
+        "id": "hair-f-15",
+        "name": {
+          "ru": "Химэ",
+          "en": "Hime layers",
+          "kz": "Химэ"
+        },
+        "atlas": "hair-f",
+        "index": 15,
+        "rect": [
+          0,
+          0,
+          128,
+          128
+        ],
+        "trim": false,
+        "recommended": "feminine",
+        "hairFit": [
+          36,
+          64,
+          45,
+          2,
+          12
+        ],
+        "scalpFit": false
+      }
+    ],
+    "eyes": [
+      {
+        "id": "eyes-00",
+        "name": {
+          "ru": "Округлые",
+          "en": "Round",
+          "kz": "Дөңгелек"
+        },
+        "atlas": "eyes",
+        "index": 0,
+        "rect": [
+          41,
+          48,
+          46,
+          17
+        ],
+        "trim": true,
+        "dye": "iris"
+      },
+      {
+        "id": "eyes-01",
+        "name": {
+          "ru": "Миндальные",
+          "en": "Almond",
+          "kz": "Бадам тәрізді"
+        },
+        "atlas": "eyes",
+        "index": 1,
+        "rect": [
+          41,
+          48,
+          46,
+          17
+        ],
+        "trim": true,
+        "dye": "iris"
+      },
+      {
+        "id": "eyes-02",
+        "name": {
+          "ru": "Уверенный взгляд",
+          "en": "Confident",
+          "kz": "Сенімді"
+        },
+        "atlas": "eyes",
+        "index": 2,
+        "rect": [
+          41,
+          48,
+          46,
+          17
+        ],
+        "trim": true,
+        "dye": "iris"
+      },
+      {
+        "id": "eyes-03",
+        "name": {
+          "ru": "Приподнятые уголки",
+          "en": "Upturned",
+          "kz": "Жоғары бұрышты"
+        },
+        "atlas": "eyes",
+        "index": 3,
+        "rect": [
+          41,
+          48,
+          46,
+          17
+        ],
+        "trim": true,
+        "dye": "iris"
+      },
+      {
+        "id": "eyes-04",
+        "name": {
+          "ru": "Мягкие уголки",
+          "en": "Downturned",
+          "kz": "Жұмсақ"
+        },
+        "atlas": "eyes",
+        "index": 4,
+        "rect": [
+          41,
+          48,
+          46,
+          17
+        ],
+        "trim": true,
+        "dye": "iris"
+      },
+      {
+        "id": "eyes-05",
+        "name": {
+          "ru": "Монолид",
+          "en": "Monolid",
+          "kz": "Монолид"
+        },
+        "atlas": "eyes",
+        "index": 5,
+        "rect": [
+          41,
+          48,
+          46,
+          17
+        ],
+        "trim": true,
+        "dye": "iris"
+      },
+      {
+        "id": "eyes-06",
+        "name": {
+          "ru": "Нависшее веко",
+          "en": "Hooded",
+          "kz": "Қабақты"
+        },
+        "atlas": "eyes",
+        "index": 6,
+        "rect": [
+          41,
+          48,
+          46,
+          17
+        ],
+        "trim": true,
+        "dye": "iris"
+      },
+      {
+        "id": "eyes-07",
+        "name": {
+          "ru": "Длинные ресницы",
+          "en": "Long lashes",
+          "kz": "Ұзын кірпікті"
+        },
+        "atlas": "eyes",
+        "index": 7,
+        "rect": [
+          41,
+          48,
+          46,
+          17
+        ],
+        "trim": true,
+        "dye": "iris"
+      },
+      {
+        "id": "eyes-08",
+        "name": {
+          "ru": "Сонный взгляд",
+          "en": "Sleepy",
+          "kz": "Ұйқылы"
+        },
+        "atlas": "eyes",
+        "index": 8,
+        "rect": [
+          41,
+          48,
+          46,
+          17
+        ],
+        "trim": true,
+        "dye": "iris"
+      },
+      {
+        "id": "eyes-09",
+        "name": {
+          "ru": "Острый взгляд",
+          "en": "Focused",
+          "kz": "Зейінді"
+        },
+        "atlas": "eyes",
+        "index": 9,
+        "rect": [
+          41,
+          48,
+          46,
+          17
+        ],
+        "trim": true,
+        "dye": "iris"
+      },
+      {
+        "id": "eyes-10",
+        "name": {
+          "ru": "Улыбка глазами",
+          "en": "Crescents",
+          "kz": "Күлімдеген"
+        },
+        "atlas": "eyes",
+        "index": 10,
+        "rect": [
+          41,
+          48,
+          46,
+          17
+        ],
+        "trim": true,
+        "dye": "iris"
+      },
+      {
+        "id": "eyes-11",
+        "name": {
+          "ru": "Кукольные",
+          "en": "Doll eyes",
+          "kz": "Қуыршақ көздер"
+        },
+        "atlas": "eyes",
+        "index": 11,
+        "rect": [
+          41,
+          48,
+          46,
+          17
+        ],
+        "trim": true,
+        "dye": "iris"
+      },
+      {
+        "id": "eyes-m-00",
+        "name": {
+          "ru": "Естественные без ресниц",
+          "en": "Natural, no lashes",
+          "kz": "Табиғи, кірпіксіз"
+        },
+        "atlas": "eyes-m",
+        "index": 0,
+        "rect": [
+          43,
+          50,
+          42,
+          13
+        ],
+        "trim": true,
+        "dye": "iris",
+        "recommended": "masculine"
+      },
+      {
+        "id": "eyes-m-01",
+        "name": {
+          "ru": "Узкие без ресниц",
+          "en": "Narrow, no lashes",
+          "kz": "Жіңішке, кірпіксіз"
+        },
+        "atlas": "eyes-m",
+        "index": 1,
+        "rect": [
+          43,
+          50,
+          42,
+          13
+        ],
+        "trim": true,
+        "dye": "iris",
+        "recommended": "masculine"
+      },
+      {
+        "id": "eyes-m-02",
+        "name": {
+          "ru": "Мягкие без ресниц",
+          "en": "Soft, no lashes",
+          "kz": "Жұмсақ, кірпіксіз"
+        },
+        "atlas": "eyes-m",
+        "index": 2,
+        "rect": [
+          43,
+          50,
+          42,
+          13
+        ],
+        "trim": true,
+        "dye": "iris",
+        "recommended": "masculine"
+      },
+      {
+        "id": "eyes-m-03",
+        "name": {
+          "ru": "Сосредоточенные без ресниц",
+          "en": "Focused, no lashes",
+          "kz": "Зейінді, кірпіксіз"
+        },
+        "atlas": "eyes-m",
+        "index": 3,
+        "rect": [
+          43,
+          50,
+          42,
+          13
+        ],
+        "trim": true,
+        "dye": "iris",
+        "recommended": "masculine"
+      },
+      {
+        "id": "eyes-m-04",
+        "name": {
+          "ru": "Спокойные без ресниц",
+          "en": "Relaxed, no lashes",
+          "kz": "Байсалды, кірпіксіз"
+        },
+        "atlas": "eyes-m",
+        "index": 4,
+        "rect": [
+          43,
+          50,
+          42,
+          13
+        ],
+        "trim": true,
+        "dye": "iris",
+        "recommended": "masculine"
+      },
+      {
+        "id": "eyes-m-05",
+        "name": {
+          "ru": "Улыбающиеся без ресниц",
+          "en": "Smiling, no lashes",
+          "kz": "Күлімдеген, кірпіксіз"
+        },
+        "atlas": "eyes-m",
+        "index": 5,
+        "rect": [
+          43,
+          50,
+          42,
+          13
+        ],
+        "trim": true,
+        "dye": "iris",
+        "recommended": "masculine"
+      }
+    ],
+    "brows": [
+      {
+        "id": "brows-00",
+        "name": {
+          "ru": "Прямые",
+          "en": "Straight",
+          "kz": "Тік"
+        },
+        "atlas": "expressions",
+        "index": 0,
+        "rect": [
+          40,
+          40,
+          48,
+          7
+        ],
+        "trim": true
+      },
+      {
+        "id": "brows-01",
+        "name": {
+          "ru": "Мягкая дуга",
+          "en": "Soft arch",
+          "kz": "Жұмсақ доға"
+        },
+        "atlas": "expressions",
+        "index": 1,
+        "rect": [
+          40,
+          40,
+          48,
+          7
+        ],
+        "trim": true
+      },
+      {
+        "id": "brows-02",
+        "name": {
+          "ru": "Густые",
+          "en": "Bushy",
+          "kz": "Қалың"
+        },
+        "atlas": "expressions",
+        "index": 2,
+        "rect": [
+          40,
+          40,
+          48,
+          7
+        ],
+        "trim": true
+      },
+      {
+        "id": "brows-03",
+        "name": {
+          "ru": "Тонкая дуга",
+          "en": "Thin arch",
+          "kz": "Жіңішке доға"
+        },
+        "atlas": "expressions",
+        "index": 3,
+        "rect": [
+          40,
+          40,
+          48,
+          7
+        ],
+        "trim": true
+      },
+      {
+        "id": "brows-04",
+        "name": {
+          "ru": "Угловатые",
+          "en": "Angled",
+          "kz": "Бұрышты"
+        },
+        "atlas": "expressions",
+        "index": 4,
+        "rect": [
+          40,
+          40,
+          48,
+          7
+        ],
+        "trim": true
+      },
+      {
+        "id": "brows-05",
+        "name": {
+          "ru": "Короткие",
+          "en": "Rounded",
+          "kz": "Қысқа"
+        },
+        "atlas": "expressions",
+        "index": 5,
+        "rect": [
+          40,
+          40,
+          48,
+          7
+        ],
+        "trim": true
+      },
+      {
+        "id": "brows-06",
+        "name": {
+          "ru": "Обеспокоенные",
+          "en": "Worried",
+          "kz": "Алаңдаулы"
+        },
+        "atlas": "expressions",
+        "index": 6,
+        "rect": [
+          40,
+          40,
+          48,
+          7
+        ],
+        "trim": true
+      },
+      {
+        "id": "brows-07",
+        "name": {
+          "ru": "Любопытные",
+          "en": "Curious",
+          "kz": "Қызыққан"
+        },
+        "atlas": "expressions",
+        "index": 7,
+        "rect": [
+          40,
+          40,
+          48,
+          7
+        ],
+        "trim": true
+      }
+    ],
+    "mouth": [
+      {
+        "id": "mouth-00",
+        "name": {
+          "ru": "Спокойствие",
+          "en": "Neutral",
+          "kz": "Байсалды"
+        },
+        "atlas": "expressions",
+        "index": 8,
+        "rect": [
+          59,
+          67,
+          10,
+          3
+        ],
+        "trim": true
+      },
+      {
+        "id": "mouth-01",
+        "name": {
+          "ru": "Улыбка",
+          "en": "Smile",
+          "kz": "Жымию"
+        },
+        "atlas": "expressions",
+        "index": 9,
+        "rect": [
+          58,
+          66,
+          12,
+          5
+        ],
+        "trim": true
+      },
+      {
+        "id": "mouth-02",
+        "name": {
+          "ru": "Восторг",
+          "en": "Delighted",
+          "kz": "Қуаныш"
+        },
+        "atlas": "expressions",
+        "index": 10,
+        "rect": [
+          57,
+          65,
+          14,
+          7
+        ],
+        "trim": true
+      },
+      {
+        "id": "mouth-03",
+        "name": {
+          "ru": "Надутые губы",
+          "en": "Pout",
+          "kz": "Томпақ ерін"
+        },
+        "atlas": "expressions",
+        "index": 11,
+        "rect": [
+          60,
+          66,
+          8,
+          4
+        ],
+        "trim": true
+      },
+      {
+        "id": "mouth-04",
+        "name": {
+          "ru": "Удивление",
+          "en": "Surprise",
+          "kz": "Таңдану"
+        },
+        "atlas": "expressions",
+        "index": 12,
+        "rect": [
+          61,
+          65,
+          6,
+          7
+        ],
+        "trim": true
+      },
+      {
+        "id": "mouth-05",
+        "name": {
+          "ru": "Усмешка",
+          "en": "Smirk",
+          "kz": "Күлкі"
+        },
+        "atlas": "expressions",
+        "index": 13,
+        "rect": [
+          59,
+          66,
+          11,
+          4
+        ],
+        "trim": true
+      },
+      {
+        "id": "mouth-06",
+        "name": {
+          "ru": "Широкая улыбка",
+          "en": "Grin",
+          "kz": "Кең күлкі"
+        },
+        "atlas": "expressions",
+        "index": 14,
+        "rect": [
+          57,
+          65,
+          14,
+          6
+        ],
+        "trim": true
+      },
+      {
+        "id": "mouth-07",
+        "name": {
+          "ru": "Кошачья улыбка",
+          "en": "Cat smile",
+          "kz": "Мысық күлкісі"
+        },
+        "atlas": "expressions",
+        "index": 15,
+        "rect": [
+          58,
+          66,
+          12,
+          4
+        ],
+        "trim": true
+      }
+    ],
+    "top": [
+      {
+        "id": "top-00",
+        "name": {
+          "ru": "Базовая футболка",
+          "en": "Crew T-shirt",
+          "kz": "Негізгі футболка"
+        },
+        "atlas": "tops",
+        "index": 0,
+        "rect": [
+          31,
+          82,
+          66,
+          46
+        ],
+        "trim": true,
+        "sleeves": "short",
+        "handY": 125,
+        "neckline": [
+          55,
+          78,
+          18,
+          24
+        ]
+      },
+      {
+        "id": "top-01",
+        "name": {
+          "ru": "Футболка в полоску",
+          "en": "Striped tee",
+          "kz": "Жолақты футболка"
+        },
+        "atlas": "tops",
+        "index": 1,
+        "rect": [
+          31,
+          82,
+          66,
+          46
+        ],
+        "trim": true,
+        "sleeves": "short",
+        "handY": 125,
+        "neckline": [
+          55,
+          78,
+          18,
+          24
+        ]
+      },
+      {
+        "id": "top-02",
+        "name": {
+          "ru": "Рубашка с карманом",
+          "en": "Pocket shirt",
+          "kz": "Қалталы жейде"
+        },
+        "atlas": "tops",
+        "index": 2,
+        "rect": [
+          31,
+          82,
+          66,
+          46
+        ],
+        "trim": true,
+        "sleeves": "short",
+        "handY": 125,
+        "neckline": [
+          55,
+          78,
+          18,
+          24
+        ]
+      },
+      {
+        "id": "top-03",
+        "name": {
+          "ru": "Рубашка Oxford",
+          "en": "Oxford shirt",
+          "kz": "Oxford жейдесі"
+        },
+        "atlas": "tops",
+        "index": 3,
+        "rect": [
+          31,
+          82,
+          66,
+          46
+        ],
+        "trim": true,
+        "sleeves": "long",
+        "handY": 125,
+        "neckline": [
+          55,
+          78,
+          18,
+          24
+        ]
+      },
+      {
+        "id": "top-04",
+        "name": {
+          "ru": "Худи",
+          "en": "Hoodie",
+          "kz": "Худи"
+        },
+        "atlas": "tops",
+        "index": 4,
+        "rect": [
+          31,
+          82,
+          66,
+          46
+        ],
+        "trim": true,
+        "sleeves": "long",
+        "handY": 125,
+        "neckline": [
+          48,
+          78,
+          32,
+          27
+        ],
+        "neckCutout": [
+          [
+            0.39,
+            0
+          ],
+          [
+            0.61,
+            0
+          ],
+          [
+            0.58,
+            0.17
+          ],
+          [
+            0.5,
+            0.24
+          ],
+          [
+            0.42,
+            0.17
+          ]
+        ]
+      },
+      {
+        "id": "top-05",
+        "name": {
+          "ru": "Худи на молнии",
+          "en": "Zip hoodie",
+          "kz": "Сыдырмалы худи"
+        },
+        "atlas": "tops",
+        "index": 5,
+        "rect": [
+          31,
+          82,
+          66,
+          46
+        ],
+        "trim": true,
+        "sleeves": "long",
+        "handY": 125,
+        "neckline": [
+          48,
+          78,
+          32,
+          27
+        ],
+        "neckCutout": [
+          [
+            0.39,
+            0
+          ],
+          [
+            0.61,
+            0
+          ],
+          [
+            0.58,
+            0.17
+          ],
+          [
+            0.5,
+            0.24
+          ],
+          [
+            0.42,
+            0.17
+          ]
+        ]
+      },
+      {
+        "id": "top-06",
+        "name": {
+          "ru": "Вязаный свитер",
+          "en": "Cable-knit sweater",
+          "kz": "Тоқылған жемпір"
+        },
+        "atlas": "tops",
+        "index": 6,
+        "rect": [
+          31,
+          82,
+          66,
+          46
+        ],
+        "trim": true,
+        "sleeves": "long",
+        "handY": 125,
+        "neckline": [
+          48,
+          78,
+          32,
+          27
+        ]
+      },
+      {
+        "id": "top-07",
+        "name": {
+          "ru": "Водолазка",
+          "en": "Turtleneck",
+          "kz": "Водолазка"
+        },
+        "atlas": "tops",
+        "index": 7,
+        "rect": [
+          31,
+          82,
+          66,
+          46
+        ],
+        "trim": true,
+        "sleeves": "long",
+        "handY": 125,
+        "neckline": [
+          55,
+          78,
+          18,
+          24
+        ]
+      },
+      {
+        "id": "top-08",
+        "name": {
+          "ru": "Пиджак",
+          "en": "Blazer",
+          "kz": "Пиджак"
+        },
+        "atlas": "tops",
+        "index": 8,
+        "rect": [
+          31,
+          82,
+          66,
+          46
+        ],
+        "trim": true,
+        "sleeves": "long",
+        "handY": 125,
+        "neckline": [
+          55,
+          78,
+          18,
+          24
+        ]
+      },
+      {
+        "id": "top-09",
+        "name": {
+          "ru": "Бомбер",
+          "en": "Bomber jacket",
+          "kz": "Бомбер"
+        },
+        "atlas": "tops",
+        "index": 9,
+        "rect": [
+          31,
+          82,
+          66,
+          46
+        ],
+        "trim": true,
+        "sleeves": "long",
+        "handY": 125,
+        "neckline": [
+          55,
+          78,
+          18,
+          24
+        ]
+      },
+      {
+        "id": "top-10",
+        "name": {
+          "ru": "Джинсовая куртка",
+          "en": "Denim jacket",
+          "kz": "Джинс күртеше"
+        },
+        "atlas": "tops",
+        "index": 10,
+        "rect": [
+          31,
+          82,
+          66,
+          46
+        ],
+        "trim": true,
+        "sleeves": "long",
+        "handY": 125,
+        "neckline": [
+          55,
+          78,
+          18,
+          24
+        ]
+      },
+      {
+        "id": "top-11",
+        "name": {
+          "ru": "Кожаная куртка",
+          "en": "Leather jacket",
+          "kz": "Былғары күртеше"
+        },
+        "atlas": "tops",
+        "index": 11,
+        "rect": [
+          31,
+          82,
+          66,
+          46
+        ],
+        "trim": true,
+        "sleeves": "long",
+        "handY": 125,
+        "neckline": [
+          55,
+          78,
+          18,
+          24
+        ]
+      },
+      {
+        "id": "top-12",
+        "name": {
+          "ru": "Рубашка с галстуком",
+          "en": "Shirt and tie",
+          "kz": "Галстукті жейде"
+        },
+        "atlas": "tops",
+        "index": 12,
+        "rect": [
+          31,
+          82,
+          66,
+          46
+        ],
+        "trim": true,
+        "sleeves": "long",
+        "handY": 125,
+        "neckline": [
+          55,
+          78,
+          18,
+          24
+        ]
+      },
+      {
+        "id": "top-13",
+        "name": {
+          "ru": "Матроска",
+          "en": "Sailor blouse",
+          "kz": "Матроска"
+        },
+        "atlas": "tops",
+        "index": 13,
+        "rect": [
+          31,
+          82,
+          66,
+          46
+        ],
+        "trim": true,
+        "sleeves": "long",
+        "handY": 125,
+        "neckline": [
+          55,
+          78,
+          18,
+          24
+        ]
+      },
+      {
+        "id": "top-14",
+        "name": {
+          "ru": "Платье",
+          "en": "A-line dress",
+          "kz": "Көйлек"
+        },
+        "atlas": "tops",
+        "index": 14,
+        "rect": [
+          28,
+          82,
+          72,
+          72
+        ],
+        "trim": true,
+        "kind": "dress",
+        "sleeves": "short",
+        "handY": 125,
+        "neckline": [
+          55,
+          78,
+          18,
+          24
+        ]
+      },
+      {
+        "id": "top-15",
+        "name": {
+          "ru": "Мантия",
+          "en": "Hooded robe",
+          "kz": "Мантия"
+        },
+        "atlas": "tops",
+        "index": 15,
+        "rect": [
+          28,
+          80,
+          72,
+          75
+        ],
+        "trim": true,
+        "kind": "dress",
+        "sleeves": "long",
+        "handY": 139,
+        "neckline": [
+          48,
+          78,
+          32,
+          27
+        ]
+      }
+    ],
+    "bottom": [
+      {
+        "id": "bottom-00",
+        "name": {
+          "ru": "Skinny jeans",
+          "en": "Skinny jeans",
+          "kz": "Skinny jeans"
+        },
+        "atlas": "bottoms",
+        "index": 0,
+        "rect": [
+          40,
+          118,
+          48,
+          34
+        ],
+        "trim": true,
+        "kind": "trousers"
+      },
+      {
+        "id": "bottom-01",
+        "name": {
+          "ru": "Baggy jeans",
+          "en": "Baggy jeans",
+          "kz": "Baggy jeans"
+        },
+        "atlas": "bottoms",
+        "index": 1,
+        "rect": [
+          40,
+          118,
+          48,
+          34
+        ],
+        "trim": true,
+        "kind": "trousers"
+      },
+      {
+        "id": "bottom-02",
+        "name": {
+          "ru": "Прямые джинсы",
+          "en": "Straight jeans",
+          "kz": "Тік джинс"
+        },
+        "atlas": "bottoms",
+        "index": 2,
+        "rect": [
+          40,
+          118,
+          48,
+          34
+        ],
+        "trim": true,
+        "kind": "trousers"
+      },
+      {
+        "id": "bottom-03",
+        "name": {
+          "ru": "Карго",
+          "en": "Cargo pants",
+          "kz": "Карго"
+        },
+        "atlas": "bottoms",
+        "index": 3,
+        "rect": [
+          40,
+          118,
+          48,
+          34
+        ],
+        "trim": true,
+        "kind": "trousers"
+      },
+      {
+        "id": "bottom-04",
+        "name": {
+          "ru": "Чиносы",
+          "en": "Chinos",
+          "kz": "Чинос"
+        },
+        "atlas": "bottoms",
+        "index": 4,
+        "rect": [
+          40,
+          118,
+          48,
+          34
+        ],
+        "trim": true,
+        "kind": "trousers"
+      },
+      {
+        "id": "bottom-05",
+        "name": {
+          "ru": "Классические брюки",
+          "en": "Suit trousers",
+          "kz": "Классикалық шалбар"
+        },
+        "atlas": "bottoms",
+        "index": 5,
+        "rect": [
+          40,
+          118,
+          48,
+          34
+        ],
+        "trim": true,
+        "kind": "trousers"
+      },
+      {
+        "id": "bottom-06",
+        "name": {
+          "ru": "Шорты",
+          "en": "Shorts",
+          "kz": "Шорты"
+        },
+        "atlas": "bottoms",
+        "index": 6,
+        "rect": [
+          41,
+          120,
+          46,
+          18
+        ],
+        "trim": true
+      },
+      {
+        "id": "bottom-07",
+        "name": {
+          "ru": "Плиссированная юбка",
+          "en": "Pleated skirt",
+          "kz": "Қатпарлы белдемше"
+        },
+        "atlas": "bottoms",
+        "index": 7,
+        "rect": [
+          36,
+          120,
+          56,
+          26
+        ],
+        "trim": true,
+        "kind": "skirt"
+      },
+      {
+        "id": "bottom-08",
+        "name": {
+          "ru": "Юбка миди",
+          "en": "Midi skirt",
+          "kz": "Миди белдемше"
+        },
+        "atlas": "bottoms",
+        "index": 8,
+        "rect": [
+          36,
+          120,
+          56,
+          34
+        ],
+        "trim": true,
+        "kind": "skirt"
+      },
+      {
+        "id": "bottom-09",
+        "name": {
+          "ru": "Леггинсы",
+          "en": "Leggings",
+          "kz": "Леггинс"
+        },
+        "atlas": "bottoms",
+        "index": 9,
+        "rect": [
+          40,
+          118,
+          48,
+          34
+        ],
+        "trim": true,
+        "kind": "trousers"
+      },
+      {
+        "id": "bottom-10",
+        "name": {
+          "ru": "Джоггеры",
+          "en": "Joggers",
+          "kz": "Джоггер"
+        },
+        "atlas": "bottoms",
+        "index": 10,
+        "rect": [
+          40,
+          118,
+          48,
+          34
+        ],
+        "trim": true,
+        "kind": "trousers"
+      },
+      {
+        "id": "bottom-11",
+        "name": {
+          "ru": "Клёш",
+          "en": "Flared jeans",
+          "kz": "Кең балақты джинс"
+        },
+        "atlas": "bottoms",
+        "index": 11,
+        "rect": [
+          37,
+          118,
+          54,
+          35
+        ],
+        "trim": true,
+        "kind": "trousers"
+      }
+    ],
+    "shoes": [
+      {
+        "id": "shoes-00",
+        "name": {
+          "ru": "Кеды",
+          "en": "Low-top sneakers",
+          "kz": "Кеды"
+        },
+        "atlas": "shoes",
+        "index": 0,
+        "rect": [
+          39,
+          143,
+          50,
+          14
+        ],
+        "trim": true
+      },
+      {
+        "id": "shoes-01",
+        "name": {
+          "ru": "Высокие кеды",
+          "en": "High-tops",
+          "kz": "Биік кеды"
+        },
+        "atlas": "shoes",
+        "index": 1,
+        "rect": [
+          39,
+          143,
+          50,
+          14
+        ],
+        "trim": true
+      },
+      {
+        "id": "shoes-02",
+        "name": {
+          "ru": "Кроссовки",
+          "en": "Running shoes",
+          "kz": "Кроссовка"
+        },
+        "atlas": "shoes",
+        "index": 2,
+        "rect": [
+          39,
+          143,
+          50,
+          14
+        ],
+        "trim": true
+      },
+      {
+        "id": "shoes-03",
+        "name": {
+          "ru": "Берцы",
+          "en": "Combat boots",
+          "kz": "Әскери етік"
+        },
+        "atlas": "shoes",
+        "index": 3,
+        "rect": [
+          39,
+          143,
+          50,
+          14
+        ],
+        "trim": true
+      },
+      {
+        "id": "shoes-04",
+        "name": {
+          "ru": "Ботинки",
+          "en": "Ankle boots",
+          "kz": "Қонышты аяқкиім"
+        },
+        "atlas": "shoes",
+        "index": 4,
+        "rect": [
+          39,
+          143,
+          50,
+          14
+        ],
+        "trim": true
+      },
+      {
+        "id": "shoes-05",
+        "name": {
+          "ru": "Оксфорды",
+          "en": "Oxford shoes",
+          "kz": "Оксфорд"
+        },
+        "atlas": "shoes",
+        "index": 5,
+        "rect": [
+          39,
+          143,
+          50,
+          14
+        ],
+        "trim": true
+      },
+      {
+        "id": "shoes-06",
+        "name": {
+          "ru": "Лоферы",
+          "en": "Loafers",
+          "kz": "Лофер"
+        },
+        "atlas": "shoes",
+        "index": 6,
+        "rect": [
+          39,
+          143,
+          50,
+          14
+        ],
+        "trim": true
+      },
+      {
+        "id": "shoes-07",
+        "name": {
+          "ru": "Мэри Джейн",
+          "en": "Mary Janes",
+          "kz": "Мэри Джейн"
+        },
+        "atlas": "shoes",
+        "index": 7,
+        "rect": [
+          39,
+          143,
+          50,
+          14
+        ],
+        "trim": true
+      }
+    ],
+    "glasses": [
+      {
+        "id": "glasses-00",
+        "name": {
+          "ru": "Круглые очки",
+          "en": "Round glasses",
+          "kz": "Дөңгелек көзілдірік"
+        },
+        "atlas": "accessories",
+        "index": 0,
+        "rect": [
+          35,
+          46,
+          58,
+          23
+        ],
+        "trim": true
+      },
+      {
+        "id": "glasses-01",
+        "name": {
+          "ru": "Квадратные очки",
+          "en": "Square glasses",
+          "kz": "Төртбұрышты көзілдірік"
+        },
+        "atlas": "accessories",
+        "index": 1,
+        "rect": [
+          35,
+          46,
+          58,
+          23
+        ],
+        "trim": true
+      },
+      {
+        "id": "glasses-02",
+        "name": {
+          "ru": "Кошачьи очки",
+          "en": "Cat-eye frames",
+          "kz": "Мысық көзілдірік"
+        },
+        "atlas": "accessories",
+        "index": 2,
+        "rect": [
+          35,
+          46,
+          58,
+          23
+        ],
+        "trim": true
+      },
+      {
+        "id": "glasses-03",
+        "name": {
+          "ru": "Солнцезащитные",
+          "en": "Sunglasses",
+          "kz": "Күннен қорғайтын"
+        },
+        "atlas": "accessories",
+        "index": 3,
+        "rect": [
+          35,
+          46,
+          58,
+          23
+        ],
+        "trim": true
+      },
+      {
+        "id": "glasses-04",
+        "name": {
+          "ru": "Монокль",
+          "en": "Monocle",
+          "kz": "Монокль"
+        },
+        "atlas": "accessories",
+        "index": 4,
+        "rect": [
+          43,
+          49,
+          19,
+          25
+        ],
+        "trim": true
+      },
+      {
+        "id": "glasses-05",
+        "name": {
+          "ru": "Авиаторы",
+          "en": "Aviators",
+          "kz": "Авиатор"
+        },
+        "atlas": "accessories",
+        "index": 5,
+        "rect": [
+          35,
+          46,
+          58,
+          23
+        ],
+        "trim": true
+      },
+      {
+        "id": "glasses-06",
+        "name": {
+          "ru": "Сердечки",
+          "en": "Heart frames",
+          "kz": "Жүрек пішінді"
+        },
+        "atlas": "accessories",
+        "index": 6,
+        "rect": [
+          35,
+          46,
+          58,
+          23
+        ],
+        "trim": true
+      },
+      {
+        "id": "glasses-07",
+        "name": {
+          "ru": "Тонкая оправа",
+          "en": "Thin rims",
+          "kz": "Жіңішке жақтау"
+        },
+        "atlas": "accessories",
+        "index": 7,
+        "rect": [
+          35,
+          46,
+          58,
+          23
+        ],
+        "trim": true
+      }
+    ],
+    "hat": [
+      {
+        "id": "hat-00",
+        "name": {
+          "ru": "Бини",
+          "en": "Beanie",
+          "kz": "Бини"
+        },
+        "atlas": "accessories",
+        "index": 8,
+        "rect": [
+          25,
+          -2,
+          78,
+          40
+        ],
+        "trim": true,
+        "hairline": 32
+      },
+      {
+        "id": "hat-01",
+        "name": {
+          "ru": "Бейсболка",
+          "en": "Baseball cap",
+          "kz": "Бейсболка"
+        },
+        "atlas": "accessories",
+        "index": 9,
+        "rect": [
+          26,
+          0,
+          76,
+          39
+        ],
+        "trim": true,
+        "hairline": 32
+      },
+      {
+        "id": "hat-02",
+        "name": {
+          "ru": "Берет",
+          "en": "Beret",
+          "kz": "Берет"
+        },
+        "atlas": "accessories",
+        "index": 10,
+        "rect": [
+          25,
+          0,
+          78,
+          38
+        ],
+        "trim": true,
+        "hairline": 0
+      },
+      {
+        "id": "hat-03",
+        "name": {
+          "ru": "Шляпа мага",
+          "en": "Wizard hat",
+          "kz": "Сиқыршы қалпағы"
+        },
+        "atlas": "accessories",
+        "index": 11,
+        "rect": [
+          20,
+          0,
+          88,
+          42
+        ],
+        "trim": true,
+        "hairline": 32
+      },
+      {
+        "id": "hat-04",
+        "name": {
+          "ru": "Панама",
+          "en": "Bucket hat",
+          "kz": "Панама"
+        },
+        "atlas": "accessories",
+        "index": 12,
+        "rect": [
+          24,
+          1,
+          80,
+          38
+        ],
+        "trim": true,
+        "hairline": 32
+      },
+      {
+        "id": "hat-05",
+        "name": {
+          "ru": "Корона",
+          "en": "Crown",
+          "kz": "Тәж"
+        },
+        "atlas": "accessories",
+        "index": 13,
+        "rect": [
+          36,
+          6,
+          56,
+          29
+        ],
+        "trim": true,
+        "hairline": 0
+      },
+      {
+        "id": "hat-06",
+        "name": {
+          "ru": "Широкополая шляпа",
+          "en": "Wide-brim hat",
+          "kz": "Кең жиекті қалпақ"
+        },
+        "atlas": "accessories",
+        "index": 14,
+        "rect": [
+          14,
+          0,
+          100,
+          40
+        ],
+        "trim": true,
+        "hairline": 32
+      },
+      {
+        "id": "hat-07",
+        "name": {
+          "ru": "Кепка назад",
+          "en": "Backwards cap",
+          "kz": "Кері кепка"
+        },
+        "atlas": "accessories",
+        "index": 15,
+        "rect": [
+          27,
+          -1,
+          74,
+          40
+        ],
+        "trim": true,
+        "hairline": 32
+      }
+    ],
+    "accessory": [
+      {
+        "id": "accessory-00",
+        "name": {
+          "ru": "Кулон",
+          "en": "Pendant",
+          "kz": "Алқа"
+        },
+        "atlas": "accessories",
+        "index": 16,
+        "rect": [
+          52,
+          83,
+          24,
+          25
+        ],
+        "trim": true
+      },
+      {
+        "id": "accessory-01",
+        "name": {
+          "ru": "Шарф",
+          "en": "Scarf",
+          "kz": "Мойынорағыш"
+        },
+        "atlas": "accessories",
+        "index": 17,
+        "rect": [
+          33,
+          78,
+          62,
+          40
+        ],
+        "trim": true
+      },
+      {
+        "id": "accessory-02",
+        "name": {
+          "ru": "Бабочка",
+          "en": "Bowtie",
+          "kz": "Көбелек галстук"
+        },
+        "atlas": "accessories",
+        "index": 18,
+        "rect": [
+          52,
+          82,
+          24,
+          13
+        ],
+        "trim": true
+      },
+      {
+        "id": "accessory-03",
+        "name": {
+          "ru": "Галстук",
+          "en": "Necktie",
+          "kz": "Галстук"
+        },
+        "atlas": "accessories",
+        "index": 19,
+        "rect": [
+          55,
+          82,
+          18,
+          42
+        ],
+        "trim": true
+      },
+      {
+        "id": "accessory-04",
+        "name": {
+          "ru": "Наушники",
+          "en": "Headphones",
+          "kz": "Құлаққап"
+        },
+        "atlas": "accessories",
+        "index": 20,
+        "rect": [
+          26,
+          14,
+          76,
+          63
+        ],
+        "trim": true,
+        "pieces": [
+          {
+            "source": [
+              0,
+              0,
+              1,
+              0.44
+            ],
+            "rect": [
+              28,
+              14,
+              72,
+              31
+            ]
+          },
+          {
+            "source": [
+              0,
+              0.44,
+              0.4,
+              0.56
+            ],
+            "rect": [
+              27,
+              47,
+              14,
+              29
+            ]
+          },
+          {
+            "source": [
+              0.6,
+              0.44,
+              0.4,
+              0.56
+            ],
+            "rect": [
+              87,
+              47,
+              14,
+              29
+            ]
+          }
+        ]
+      },
+      {
+        "id": "accessory-05",
+        "name": {
+          "ru": "Серьги",
+          "en": "Earrings",
+          "kz": "Сырға"
+        },
+        "atlas": "accessories",
+        "index": 21,
+        "rect": [
+          38,
+          59,
+          52,
+          16
+        ],
+        "trim": true,
+        "pieces": [
+          {
+            "source": [
+              0,
+              0,
+              0.5,
+              1
+            ],
+            "rect": [
+              38,
+              59,
+              6,
+              16
+            ]
+          },
+          {
+            "source": [
+              0.5,
+              0,
+              0.5,
+              1
+            ],
+            "rect": [
+              84,
+              59,
+              6,
+              16
+            ]
+          }
+        ]
+      },
+      {
+        "id": "accessory-06",
+        "name": {
+          "ru": "Цветочная заколка",
+          "en": "Flower clip",
+          "kz": "Гүл қыстырғыш"
+        },
+        "atlas": "accessories",
+        "index": 22,
+        "rect": [
+          87,
+          31,
+          14,
+          18
+        ],
+        "trim": true
+      },
+      {
+        "id": "accessory-07",
+        "name": {
+          "ru": "Сумка через плечо",
+          "en": "Satchel",
+          "kz": "Иық сөмке"
+        },
+        "atlas": "accessories",
+        "index": 23,
+        "rect": [
+          27,
+          82,
+          60,
+          54
+        ],
+        "trim": true,
+        "pieces": [
+          {
+            "source": [
+              0,
+              0,
+              1,
+              0.45
+            ],
+            "rect": [
+              36,
+              82,
+              49,
+              34
+            ],
+            "clip": [
+              [
+                0.72,
+                0
+              ],
+              [
+                1,
+                0
+              ],
+              [
+                0.35,
+                1
+              ],
+              [
+                0.06,
+                1
+              ]
+            ]
+          },
+          {
+            "source": [
+              0,
+              0.43,
+              1,
+              0.57
+            ],
+            "rect": [
+              27,
+              111,
+              27,
+              25
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "default": {
+    "version": 1,
+    "body": "masculine",
+    "hair": "hair-m-03",
+    "eyes": "eyes-m-00",
+    "brows": "brows-00",
+    "mouth": "mouth-01",
+    "top": "top-00",
+    "bottom": "bottom-02",
+    "shoes": "shoes-00",
+    "glasses": null,
+    "hat": null,
+    "accessory": null,
+    "colors": {
+      "skin": "#EAC3A5",
+      "hair": "#4B3732",
+      "eyes": "#648F80",
+      "top": "#AEBB9B",
+      "bottom": "#53667B",
+      "shoes": "#E4DFD4",
+      "glasses": "#393B3B",
+      "hat": "#8A7799",
+      "accessory": "#C4A361",
+      "accent": "#E4CB99"
+    }
+  },
+  "recommendations": {
+    "masculine": {
+      "hair": [
+        "hair-m-02",
+        "hair-m-03",
+        "hair-m-04",
+        "hair-m-05",
+        "hair-m-06",
+        "hair-m-07",
+        "hair-m-08",
+        "hair-m-09",
+        "hair-m-10",
+        "hair-m-11",
+        "hair-m-12",
+        "hair-m-15"
+      ],
+      "eyes": [
+        "eyes-m-00",
+        "eyes-m-01",
+        "eyes-m-02",
+        "eyes-m-03",
+        "eyes-m-04",
+        "eyes-m-05"
+      ],
+      "brows": [
+        "brows-00",
+        "brows-02",
+        "brows-04",
+        "brows-05",
+        "brows-07"
+      ],
+      "top": [
+        "top-00",
+        "top-01",
+        "top-02",
+        "top-03",
+        "top-04",
+        "top-05",
+        "top-06",
+        "top-07",
+        "top-08",
+        "top-09",
+        "top-10",
+        "top-11",
+        "top-12"
+      ],
+      "bottom": [
+        "bottom-00",
+        "bottom-01",
+        "bottom-02",
+        "bottom-03",
+        "bottom-04",
+        "bottom-05",
+        "bottom-06",
+        "bottom-10"
+      ],
+      "shoes": [
+        "shoes-00",
+        "shoes-01",
+        "shoes-02",
+        "shoes-03",
+        "shoes-04",
+        "shoes-05",
+        "shoes-06"
+      ],
+      "glasses": [
+        "glasses-00",
+        "glasses-01",
+        "glasses-03",
+        "glasses-04",
+        "glasses-05",
+        "glasses-07"
+      ],
+      "accessory": [
+        "accessory-00",
+        "accessory-01",
+        "accessory-02",
+        "accessory-03",
+        "accessory-04",
+        "accessory-07"
+      ]
+    },
+    "feminine": {
+      "hair": [
+        "hair-f-00",
+        "hair-f-01",
+        "hair-f-02",
+        "hair-f-03",
+        "hair-f-04",
+        "hair-f-05",
+        "hair-f-06",
+        "hair-f-07",
+        "hair-f-08",
+        "hair-f-09",
+        "hair-f-10",
+        "hair-f-11",
+        "hair-f-12",
+        "hair-f-13",
+        "hair-f-14",
+        "hair-f-15"
+      ],
+      "eyes": [
+        "eyes-00",
+        "eyes-01",
+        "eyes-02",
+        "eyes-03",
+        "eyes-04",
+        "eyes-05",
+        "eyes-06",
+        "eyes-07",
+        "eyes-08",
+        "eyes-09",
+        "eyes-10",
+        "eyes-11"
+      ]
+    }
+  },
+  "presets": {
+    "masculine": {
+      "body": "masculine",
+      "hair": "hair-m-03",
+      "eyes": "eyes-m-00",
+      "brows": "brows-00",
+      "mouth": "mouth-01",
+      "top": "top-00",
+      "bottom": "bottom-02",
+      "shoes": "shoes-00"
+    },
+    "feminine": {
+      "body": "feminine",
+      "hair": "hair-f-04",
+      "eyes": "eyes-00",
+      "brows": "brows-01",
+      "mouth": "mouth-01",
+      "top": "top-04",
+      "bottom": "bottom-00",
+      "shoes": "shoes-00"
+    }
+  }
+}

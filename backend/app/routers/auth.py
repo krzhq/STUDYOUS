@@ -1,0 +1,136 @@
+import jwt
+from fastapi import APIRouter, Depends, Request, Response, HTTPException
+from sqlalchemy import select, delete
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+from ..database import get_db
+from ..models import User, Credential, now
+from ..schemas import Register, Login, ProfileIn
+from ..security import (
+    hasher,
+    verify,
+    DUMMY_HASH,
+    access_token,
+    issue_credential,
+    digest,
+    current_user,
+    safe_origin,
+    rate_limit,
+    public_user,
+)
+from ..config import settings
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+
+def tokens(db, user, response):
+    raw = issue_credential(db, user.id)
+    db.commit()
+    response.set_cookie(
+        "studyous_refresh",
+        raw,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="strict",
+        max_age=2592000,
+        path="/api/auth",
+    )
+    return {"access_token": access_token(user), "user": public_user(user)}
+
+
+@router.post("/register", status_code=201, dependencies=[Depends(safe_origin)])
+def register(
+    data: Register, request: Request, response: Response, db: Session = Depends(get_db)
+):
+    rate_limit(db, f"register:{request.client.host}", 10, 3600)
+    user = User(
+        email=str(data.email).lower(),
+        name=data.name,
+        password_hash=hasher.hash(data.password),
+        role=data.role,
+        avatar=data.name[0].upper(),
+        timezone=data.timezone,
+    )
+    db.add(user)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "email_exists")
+    return tokens(db, user, response)
+
+
+@router.post("/login", dependencies=[Depends(safe_origin)])
+def login(
+    data: Login, request: Request, response: Response, db: Session = Depends(get_db)
+):
+    rate_limit(db, f"login:{request.client.host}", 20, 300)
+    user = db.scalar(select(User).where(User.email == str(data.email).lower()))
+    valid = verify(data.password, user.password_hash if user else DUMMY_HASH)
+    if not user or not valid:
+        raise HTTPException(401, "invalid_credentials")
+    return tokens(db, user, response)
+
+
+@router.post("/refresh", dependencies=[Depends(safe_origin)])
+def refresh(request: Request, response: Response, db: Session = Depends(get_db)):
+    raw = request.cookies.get("studyous_refresh", "")
+    try:
+        payload = jwt.decode(
+            raw,
+            settings.jwt_secret,
+            algorithms=["HS256"],
+            options={"require": ["exp", "sub", "type", "jti"]},
+        )
+        if payload["type"] != "refresh":
+            raise ValueError()
+    except (jwt.PyJWTError, ValueError):
+        raise HTTPException(401, "auth_required")
+    cred = db.scalar(
+        select(Credential)
+        .where(
+            Credential.id == digest(raw),
+            Credential.kind == "refresh",
+            Credential.expires_at > now(),
+        )
+        .with_for_update()
+    )
+    if not cred or cred.user_id != payload["sub"]:
+        raise HTTPException(401, "auth_required")
+    user = db.get(User, cred.user_id)
+    db.delete(cred)
+    return tokens(db, user, response)
+
+
+@router.post("/logout", dependencies=[Depends(safe_origin)])
+def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    db.execute(
+        delete(Credential).where(
+            Credential.id == digest(request.cookies.get("studyous_refresh", ""))
+        )
+    )
+    db.commit()
+    response.delete_cookie("studyous_refresh", path="/api/auth")
+    return {"ok": True}
+
+
+@router.get("/me")
+def me(user: User = Depends(current_user)):
+    return {**public_user(user), "email": user.email, "timezone": user.timezone}
+
+
+@router.patch("/me")
+def update_me(
+    data: ProfileIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+):
+    user.name = data.name
+    db.commit()
+    return public_user(user)
+
+
+@router.post("/socket-ticket")
+def ticket(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rate_limit(db, f"ticket:{user.id}", 40)
+    raw = issue_credential(db, user.id, "socket")
+    db.commit()
+    return {"ticket": raw}

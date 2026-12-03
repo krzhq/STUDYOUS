@@ -1,0 +1,14 @@
+.runtime
+.venv
+.env
+.env.*
+.git
+**/node_modules
+**/dist
+**/__pycache__
+**/.pytest_cache
+backend/uploads
+frontend/test-results
+frontend/playwright-report
+private_exports
+supabase_data*.sql

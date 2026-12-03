@@ -1,0 +1,205 @@
+import asyncio
+import logging
+import secrets
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
+from sqlalchemy import select
+
+from .config import settings
+from .database import SessionLocal
+from .models import Credential, Player, Room, now
+from .routers import auth, characters, feedback, games, rooms, social, study
+from .schemas import MovementIn
+from .security import digest
+from .services.realtime import hub
+from .services.rooms import (
+    broadcast,
+    broadcast_motion,
+    broadcast_presence,
+    tick_room,
+)
+from .services.standing import controls
+
+log = logging.getLogger("studyous")
+
+
+async def room_clock():
+    while True:
+        try:
+            with SessionLocal() as db:
+                room_ids = db.scalars(
+                    select(Room.id).where(
+                        (Room.status == "question")
+                        | ((Room.status == "reveal") & (Room.mode != "quiz"))
+                    )
+                ).all()
+            for room_id in room_ids:
+                with SessionLocal() as db:
+                    room = db.scalar(
+                        select(Room)
+                        .where(Room.id == room_id)
+                        .with_for_update(skip_locked=True)
+                    )
+                    if room and tick_room(db, room):
+                        await broadcast(db, room)
+                    elif room and getattr(room, "motion_changed", False):
+                        await broadcast_motion(db, room)
+        except Exception:
+            log.exception("Room clock failed")
+        await asyncio.sleep(0.08)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    task = asyncio.create_task(room_clock())
+    yield
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+
+
+app = FastAPI(title="Studyous", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.allowed_origins.split(","),
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+
+
+@app.middleware("http")
+async def headers(request: Request, call_next):
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        origin = request.headers.get("origin")
+        if origin and origin not in settings.allowed_origins.split(","):
+            return JSONResponse({"detail": "origin_denied"}, status_code=403)
+    size = request.headers.get("content-length")
+    if size and (not size.isdigit() or int(size) > 16 * 1024 * 1024):
+        return JSONResponse({"detail": "file_too_large"}, status_code=413)
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws: wss:; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    )
+    if request.url.path.startswith("/api"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+for router in (
+    auth.router,
+    study.router,
+    games.router,
+    rooms.router,
+    social.router,
+    characters.router,
+    feedback.router,
+):
+    app.include_router(router)
+
+
+@app.get("/api/health")
+def health():
+    with SessionLocal() as db:
+        db.execute(select(1))
+    return {"status": "ok"}
+
+
+@app.websocket("/ws")
+async def websocket(ws: WebSocket):
+    if ws.headers.get("origin") not in settings.allowed_origins.split(","):
+        await ws.close(code=1008)
+        return
+    with SessionLocal() as db:
+        credential = db.scalar(
+            select(Credential)
+            .where(
+                Credential.id == digest(ws.query_params.get("ticket", "")),
+                Credential.kind == "socket",
+                Credential.expires_at > now(),
+            )
+            .with_for_update()
+        )
+        if not credential:
+            await ws.close(code=1008)
+            return
+        user_id = credential.user_id
+        db.delete(credential)
+        db.commit()
+    await ws.accept()
+    hub.connections[user_id].add(ws)
+    connection_key, last_move = secrets.token_hex(8), 0.0
+    try:
+        await ws.send_json({"type": "connected"})
+        await broadcast_presence(user_id)
+        while True:
+            message = await asyncio.wait_for(ws.receive_text(), timeout=60)
+            if message == "ping":
+                await ws.send_json({"type": "pong"})
+            elif len(message) < 512 and message.startswith("{"):
+                if time.monotonic() - last_move < 0.035:
+                    continue
+                last_move = time.monotonic()
+                try:
+                    data = MovementIn.model_validate_json(message)
+                    with SessionLocal() as db:
+                        player = db.scalar(
+                            select(Player).where(
+                                Player.room_id == data.room_id,
+                                Player.user_id == user_id,
+                            )
+                        )
+                        if not player or not player.alive:
+                            continue
+                        # Never block the event loop behind an HTTP request's
+                        # transaction. The next key packet supersedes this one.
+                        room = db.scalar(
+                            select(Room)
+                            .where(Room.id == data.room_id)
+                            .with_for_update(skip_locked=True)
+                        )
+                        if not room:
+                            continue
+                        if tick_room(db, room):
+                            await broadcast(db, room)
+                        controls(db, room, player, data, connection_key)
+                except (ValidationError, HTTPException):
+                    pass  # Stale/forged inputs never change the world or answers.
+            else:
+                await ws.close(code=1008)
+                break
+    except (WebSocketDisconnect, asyncio.TimeoutError, RuntimeError):
+        pass
+    finally:
+        hub.connections[user_id].discard(ws)
+        await broadcast_presence(user_id)
+
+
+avatar_dir = Path(settings.upload_dir) / "avatars"
+avatar_dir.mkdir(parents=True, exist_ok=True)
+app.mount("/media/avatars", StaticFiles(directory=avatar_dir), name="avatars")
+dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+if dist.exists():
+    app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+
+    @app.get("/{path:path}")
+    def frontend(path: str):
+        if path.startswith(("api/", "media/")):
+            return JSONResponse({"detail": "not_found"}, status_code=404)
+        candidate = (dist / path).resolve()
+        if candidate.is_relative_to(dist.resolve()) and candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(dist / "index.html")

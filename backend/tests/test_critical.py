@@ -1,0 +1,961 @@
+"""Real PostgreSQL integration checks; every run uses a fresh disposable database."""
+
+import os
+import subprocess
+import sys
+import uuid
+from datetime import timedelta
+from pathlib import Path
+from urllib.parse import urlparse
+import psycopg
+from psycopg import sql
+import pytest
+from dotenv import dotenv_values
+
+ROOT = Path(__file__).resolve().parents[2]
+values = dotenv_values(ROOT / ".env")
+url = urlparse(values["DATABASE_URL"].replace("postgresql+psycopg", "postgresql"))
+TEST_DB = "studyous_test_" + uuid.uuid4().hex[:12]
+admin_args = dict(
+    host=url.hostname,
+    port=url.port,
+    user=url.username,
+    password=url.password,
+    dbname="postgres",
+    autocommit=True,
+)
+with psycopg.connect(**admin_args) as conn:
+    conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(TEST_DB)))
+os.environ["DATABASE_URL"] = values["DATABASE_URL"].rsplit("/", 1)[0] + "/" + TEST_DB
+os.environ["AI_API_KEY"] = ""
+os.environ["PYTHONPATH"] = str(ROOT / "backend")
+sys.path.insert(0, str(ROOT / "backend"))
+subprocess.run(
+    [sys.executable, "-m", "alembic", "-c", "backend/alembic.ini", "upgrade", "head"],
+    cwd=ROOT,
+    check=True,
+    capture_output=True,
+)
+from fastapi.testclient import TestClient
+from app.main import app
+from app.database import SessionLocal, engine
+from app.models import StudySession, Room, Player, Answer, GameResult, RateBucket, now
+from sqlalchemy import select, delete
+
+
+@pytest.fixture(scope="session", autouse=True)
+def cleanup():
+    yield
+    engine.dispose()
+    with psycopg.connect(**admin_args) as conn:
+        conn.execute(
+            sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(TEST_DB))
+        )
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture(autouse=True)
+def reset_test_rate_buckets():
+    with SessionLocal() as db:
+        db.execute(delete(RateBucket))
+        db.commit()
+
+
+def receive_room(ws, status):
+    for _ in range(20):
+        event = ws.receive_json()
+        if event.get("type") == "room" and event["room"]["status"] == status:
+            return event["room"]
+    raise AssertionError("Expected room phase was not received")
+
+
+def register(client, role="student"):
+    response = client.post(
+        "/api/auth/register",
+        json={
+            "email": uuid.uuid4().hex + "@example.org",
+            "password": "Test-strong-password-2026",
+            "name": "Integration " + role,
+            "role": role,
+        },
+    )
+    assert response.status_code == 201, response.text
+    data = response.json()
+    return data["user"], {"Authorization": "Bearer " + data["access_token"]}
+
+
+def create_game(client, headers):
+    response = client.post(
+        "/api/games",
+        headers=headers,
+        json={
+            "title": "Real integration quiz",
+            "questions": [
+                {
+                    "text": "2 + 2?",
+                    "options": ["3", "4", "5", "6"],
+                    "correct": 1,
+                    "seconds": 30,
+                    "explanation": "Two pairs make four.",
+                }
+            ],
+        },
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_sql_injection_payloads_stay_data_and_preserve_ownership(client):
+    from app.models import Subject, User
+
+    user, headers = register(client)
+    _, outsider = register(client)
+    payload = "x'); DROP TABLE users; --"
+    created = client.post(
+        "/api/study/subjects", headers=headers, json={"name": payload}
+    )
+    assert created.status_code == 201
+    subject_id = created.json()["id"]
+    assert created.json()["name"] == payload
+    assert client.get("/api/study/subjects", headers=outsider).json() == []
+    assert (
+        client.delete("/api/study/subjects/' OR '1'='1", headers=headers).status_code
+        == 404
+    )
+    assert (
+        client.delete("/api/study/subjects/" + subject_id, headers=outsider).status_code
+        == 404
+    )
+    assert client.get("/api/rooms/' OR '1'='1", headers=headers).status_code == 404
+    assert (
+        client.get(
+            "/api/leaderboard", headers=headers, params={"period": payload}
+        ).status_code
+        == 422
+    )
+    with SessionLocal() as db:
+        assert db.get(User, user["id"]) is not None
+        saved = db.get(Subject, subject_id)
+        assert (
+            saved.name == payload and saved.user_id == user["id"] and not saved.archived
+        )
+
+
+def test_supabase_connection_uri_uses_existing_psycopg_driver():
+    from app.config import Settings
+
+    for scheme in ("postgres", "postgresql", "postgresql+psycopg"):
+        config = Settings(
+            _env_file=None,
+            database_url=f"{scheme}://postgres.ref:example@db.example.com:5432/postgres?sslmode=require",
+            jwt_secret="test-only-secret-at-least-32-characters",
+        )
+        assert (
+            config.database_url
+            == "postgresql+psycopg://postgres.ref:example@db.example.com:5432/postgres?sslmode=require"
+        )
+
+
+def test_timer_restore_pause_finish_idempotency_and_ownership(client):
+    user, headers = register(client)
+    _, other = register(client)
+    subject = client.post(
+        "/api/study/subjects", headers=headers, json={"name": "Mathematics"}
+    ).json()
+    session = client.post(
+        "/api/study/session", headers=headers, json={"subject_id": subject["id"]}
+    ).json()
+    assert (
+        client.post(
+            "/api/study/session", headers=headers, json={"subject_id": subject["id"]}
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            "/api/study/session", headers=other, json={"subject_id": subject["id"]}
+        ).status_code
+        == 404
+    )
+    with SessionLocal() as db:
+        db.get(StudySession, session["id"]).started_at = now() - timedelta(seconds=5)
+        db.commit()
+    restored = client.get("/api/study/session", headers=headers).json()
+    assert restored["id"] == session["id"] and restored["elapsed_ms"] >= 5000
+    paused = client.post(
+        f"/api/study/session/{session['id']}/pause", headers=headers
+    ).json()
+    assert paused["status"] == "paused"
+    assert (
+        client.post(
+            f"/api/study/session/{session['id']}/finish", headers=other
+        ).status_code
+        == 404
+    )
+    client.post(f"/api/study/session/{session['id']}/resume", headers=headers)
+    with SessionLocal() as db:
+        db.get(StudySession, session["id"]).started_at = now() - timedelta(seconds=3)
+        db.commit()
+    client.post(f"/api/study/session/{session['id']}/finish", headers=headers)
+    first = client.get("/api/study/stats?period=day", headers=headers).json()[
+        "total_seconds"
+    ]
+    client.post(f"/api/study/session/{session['id']}/finish", headers=headers)
+    second = client.get("/api/study/stats?period=day", headers=headers).json()[
+        "total_seconds"
+    ]
+    assert 8 <= first <= 10 and first == second
+    assert client.get("/api/study/session", headers=headers).json() is None
+
+
+def test_focus_deadline_capped_exactly_once(client):
+    _, headers = register(client)
+    subject = client.post(
+        "/api/study/subjects", headers=headers, json={"name": "Reading"}
+    ).json()
+    session = client.post(
+        "/api/study/session",
+        headers=headers,
+        json={"subject_id": subject["id"], "mode": "ice", "duration": 60},
+    ).json()
+    with SessionLocal() as db:
+        db.get(StudySession, session["id"]).started_at = now() - timedelta(seconds=120)
+        db.commit()
+    assert client.get("/api/study/session", headers=headers).json() is None
+    for _ in range(2):
+        stats = client.get("/api/study/stats?period=day", headers=headers).json()
+        assert stats["total_seconds"] == 60
+        assert "first_session" in stats["achievements"]
+
+
+def test_real_multiplayer_sockets_chat_invites_and_server_score(client):
+    host, hh = register(client, "teacher")
+    student, sh = register(client)
+    student2, sh2 = register(client)
+    _, outsider = register(client)
+    assert (
+        client.post(
+            "/api/friends", headers=hh, json={"public_id": student["public_id"]}
+        ).status_code
+        == 201
+    )
+    friend = client.get("/api/friends", headers=sh).json()[0]
+    assert (
+        client.post(
+            "/api/friends/" + friend["friendship_id"] + "/accept", headers=sh
+        ).status_code
+        == 200
+    )
+    game = create_game(client, hh)
+    assert (
+        client.put(
+            "/api/games/" + game["id"],
+            headers=outsider,
+            json={"title": "x", "questions": game["questions"]},
+        ).status_code
+        == 403
+    )
+    room = client.post("/api/rooms", headers=hh, json={"game_id": game["id"]}).json()
+    rid = room["id"]
+    assert room["title"] == game["title"]
+    assert len(room["code"]) == 6 and room["code"].isdigit()
+    assert client.get("/api/rooms/" + rid, headers=outsider).status_code == 404
+    assert (
+        client.post(
+            f"/api/rooms/{rid}/invite", headers=hh, json={"user_id": student["id"]}
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/invitations", headers=sh).json()[0]["code"] == room["code"]
+    for headers in (sh, sh2):
+        assert (
+            client.post(
+                "/api/rooms/join", headers=headers, json={"code": room["code"]}
+            ).status_code
+            == 200
+        )
+    ticket1 = client.post("/api/auth/socket-ticket", headers=sh).json()["ticket"]
+    assert client.get("/api/rooms/" + rid, headers=sh).json()["title"] == ""
+    assert (
+        next(r for r in client.get("/api/rooms", headers=sh).json() if r["id"] == rid)[
+            "title"
+        ]
+        == ""
+    )
+    assert client.get("/api/rooms/" + rid, headers=hh).json()["title"] == game["title"]
+    ticket2 = client.post("/api/auth/socket-ticket", headers=sh2).json()["ticket"]
+    with (
+        client.websocket_connect(
+            "/ws?ticket=" + ticket1, headers={"origin": "http://localhost:8000"}
+        ) as ws1,
+        client.websocket_connect(
+            "/ws?ticket=" + ticket2, headers={"origin": "http://localhost:8000"}
+        ) as ws2,
+    ):
+        assert ws1.receive_json()["type"] == "connected"
+        assert ws2.receive_json()["type"] == "connected"
+        started = client.post(f"/api/rooms/{rid}/next", headers=hh).json()
+        assert started["status"] == "question" and "correct" not in started["question"]
+        student_room = receive_room(ws1, "question")
+        assert student_room["status"] == "question"
+        assert student_room["title"] == ""
+        assert receive_room(ws2, "question")["status"] == "question"
+        first = client.post(
+            f"/api/rooms/{rid}/answer",
+            headers=sh,
+            json={"choice": 1, "question_index": 0, "points": 999999},
+        ).json()
+        assert first["own_answer"] == 1 and "correct" not in first["question"]
+        assert all(p["score"] == 0 for p in first["players"])
+        ws1.receive_json()
+        ws2.receive_json()
+        assert (
+            client.post(
+                f"/api/rooms/{rid}/answer",
+                headers=sh,
+                json={"choice": 1, "question_index": 0},
+            ).status_code
+            == 409
+        )
+        second = client.post(
+            f"/api/rooms/{rid}/answer",
+            headers=sh2,
+            json={"choice": 0, "question_index": 0},
+        ).json()
+        assert second["status"] == "reveal" and second["question"]["correct"] == 1
+        assert (
+            500
+            <= next(p for p in second["players"] if p["id"] == student["id"])["score"]
+            <= 1000
+        )
+        assert (
+            next(p for p in second["players"] if p["id"] == student2["id"])["score"]
+            == 0
+        )
+        assert receive_room(ws1, "reveal")["status"] == "reveal"
+        ws2.receive_json()
+        assert (
+            client.post(
+                f"/api/rooms/{rid}/messages",
+                headers=sh,
+                json={"body": "<script>alert(1)</script>"},
+            ).status_code
+            == 200
+        )
+        assert (
+            ws2.receive_json()["room"]["messages"][-1]["body"]
+            == "<script>alert(1)</script>"
+        )
+        ws1.receive_json()
+        ended = client.post(f"/api/rooms/{rid}/next", headers=hh).json()
+        assert ended["status"] == "finished"
+        assert receive_room(ws1, "finished")["status"] == "finished"
+        ws2.receive_json()
+    assert (
+        "first_game"
+        in client.get("/api/study/stats", headers=sh).json()["achievements"]
+    )
+
+
+def test_auth_roles_refresh_rotation_upload_and_origin(client):
+    _, student = register(client)
+    assert client.get("/api/games", headers=student).status_code == 403
+    assert client.get("/api/study/subjects").status_code == 401
+    assert (
+        client.post(
+            "/api/auth/refresh", headers={"origin": "https://evil.invalid"}
+        ).status_code
+        == 403
+    )
+    old_cookie = client.cookies.get("studyous_refresh")
+    refreshed = client.post("/api/auth/refresh")
+    assert refreshed.status_code == 200
+    assert (
+        "HttpOnly" in refreshed.headers["set-cookie"]
+        and "SameSite=strict" in refreshed.headers["set-cookie"]
+    )
+    assert (
+        client.post(
+            "/api/auth/refresh", headers={"cookie": "studyous_refresh=" + old_cookie}
+        ).status_code
+        == 401
+    )
+    _, teacher = register(client, "teacher")
+    assert (
+        client.post(
+            "/api/games/generate",
+            headers=teacher,
+            files={"file": ("lesson.pdf", b"fake", "application/pdf")},
+        ).status_code
+        == 503
+    )
+    assert (
+        client.post(
+            "/api/profile/avatar",
+            headers=teacher,
+            files={"file": ("fake.png", b"<svg onload=alert(1)>", "image/png")},
+        ).status_code
+        == 422
+    )
+
+
+def mode_room(client, mode, count=3, size=2):
+    host, hh = register(client, "teacher")
+    students = [register(client) for _ in range(size)]
+    response = client.post(
+        "/api/games",
+        headers=hh,
+        json={
+            "title": "Mode integration",
+            "mode": mode,
+            "questions": [
+                {
+                    "text": f"Question {i + 1}: two plus two?",
+                    "options": ["Three", "Four", "Five", "Six"],
+                    "correct": 1,
+                    "seconds": 5,
+                    "explanation": "Two pairs make four.",
+                }
+                for i in range(count)
+            ],
+        },
+    )
+    assert response.status_code == 201, response.text
+    room = client.post(
+        "/api/rooms", headers=hh, json={"game_id": response.json()["id"]}
+    ).json()
+    for user, headers in students:
+        assert (
+            client.post(
+                "/api/rooms/join", headers=headers, json={"code": room["code"]}
+            ).status_code
+            == 200
+        )
+    assert client.post(f"/api/rooms/{room['id']}/next", headers=hh).status_code == 200
+    return room["id"], hh, students
+
+
+def expire_round(client, rid, headers):
+    with SessionLocal() as db:
+        room = db.scalar(select(Room).where(Room.id == rid).with_for_update())
+        room.question_started = now() - timedelta(seconds=10)
+        db.commit()
+    response = client.get("/api/rooms/" + rid, headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "reveal"
+    return response.json()
+
+
+def after_animation(client, rid, headers):
+    with SessionLocal() as db:
+        room = db.scalar(select(Room).where(Room.id == rid).with_for_update())
+        room.resolved_at = now() - timedelta(seconds=10)
+        db.commit()
+    return client.get("/api/rooms/" + rid, headers=headers).json()
+
+
+def stand_on_island(rid, user_id, choice):
+    from app.services.standing import spawn, ISLANDS
+
+    with SessionLocal() as db:
+        room = db.get(Room, rid)
+        p = db.scalar(
+            select(Player).where(Player.room_id == rid, Player.user_id == user_id)
+        )
+        state = spawn(p, now(), room.question_index)
+        state.update(
+            x=ISLANDS[choice][0] * 960,
+            y=ISLANDS[choice][1] * 600,
+            choice=choice,
+            choice_since=now().isoformat(),
+        )
+        p.motion = state
+        db.commit()
+
+
+def test_spike_fractional_damage_simultaneous_elimination_and_two_player_tie(client):
+    rid, hh, students = mode_room(client, "spike", count=3)
+    for index in range(3):
+        resolved = expire_round(client, rid, hh)
+        assert all(p["health_units"] == 2 - index for p in resolved["players"])
+        assert all(p["hp"] == (2 - index) * 100 / 3 for p in resolved["players"])
+        again = client.get("/api/rooms/" + rid, headers=hh).json()
+        assert [p["health_units"] for p in again["players"]] == [2 - index, 2 - index]
+        state = after_animation(client, rid, hh)
+    assert state["status"] == "finished"
+    assert state["result_reason"] == "simultaneous_elimination"
+    assert len(state["players"]) == 2 and all(
+        p["rank"] == 1 and p["hp"] == 0 for p in state["players"]
+    )
+    with SessionLocal() as db:
+        assert (
+            len(db.scalars(select(GameResult).where(GameResult.room_id == rid)).all())
+            == 2
+        )
+
+
+def test_spike_shield_and_server_only_health_and_winner(client):
+    rid, hh, students = mode_room(client, "spike", count=1)
+    user, sh = students[0]
+    assert client.post("/api/rooms/" + rid + "/next", headers=hh).status_code == 409
+    answer = client.post(
+        "/api/rooms/" + rid + "/answer",
+        headers=sh,
+        json={"choice": 1, "question_index": 0, "hp": 9999, "score": 999999},
+    ).json()
+    assert answer["status"] == "question" and "correct" not in answer["question"]
+    resolved = expire_round(client, rid, hh)
+    assert resolved["round_outcome"]["players"][user["id"]]["blocked"] is True
+    winner = next(p for p in resolved["players"] if p["id"] == user["id"])
+    assert winner["hp"] == 100 and winner["correct_count"] == 1
+    result = after_animation(client, rid, hh)
+    assert result["winners"] == [user["id"]]
+    assert (
+        "spike_survivor"
+        in client.get("/api/study/stats", headers=sh).json()["achievements"]
+    )
+
+
+def test_standing_all_wrong_replays_new_question_and_reconnect_restores_position(
+    client,
+):
+    rid, hh, students = mode_room(client, "standing", count=2)
+    first = expire_round(client, rid, hh)
+    assert first["round_outcome"]["replay"] and all(
+        p["alive"] for p in first["players"]
+    )
+    second = after_animation(client, rid, hh)
+    assert second["question_index"] == 1 and second["status"] == "question"
+    user, sh = students[0]
+    rejected = client.post(
+        "/api/rooms/" + rid + "/answer",
+        headers=sh,
+        json={"choice": 1, "question_index": 1},
+    )
+    assert rejected.status_code == 409
+    stand_on_island(rid, user["id"], 1)
+    answered = client.get("/api/rooms/" + rid, headers=sh).json()
+    pos = next(p["position"] for p in answered["players"] if p["id"] == user["id"])
+    ticket = client.post("/api/auth/socket-ticket", headers=sh).json()["ticket"]
+    with client.websocket_connect(
+        "/ws?ticket=" + ticket, headers={"origin": "http://localhost:8000"}
+    ) as ws:
+        assert ws.receive_json()["type"] == "connected"
+        recovered = receive_room(ws, "question")
+        assert recovered["own_answer"] == 1
+        assert (
+            next(p["position"] for p in recovered["players"] if p["id"] == user["id"])
+            == pos
+        )
+        assert len(recovered["players"]) == 2
+    resolved = expire_round(client, rid, hh)
+    assert not resolved["round_outcome"]["replay"]
+    loser_headers = students[1][1]
+    assert (
+        client.post(
+            "/api/rooms/" + rid + "/answer",
+            headers=loser_headers,
+            json={"choice": 1, "question_index": 1},
+        ).status_code
+        == 409
+    )
+    final = after_animation(client, rid, hh)
+    assert final["winners"] == [user["id"]]
+
+
+def test_standing_final_all_wrong_preserves_previous_ranking_and_spectators(client):
+    rid, hh, students = mode_room(client, "standing", count=2, size=3)
+    for student, _ in students[:2]:
+        stand_on_island(rid, student["id"], 1)
+    first = expire_round(client, rid, hh)
+    previous = {
+        p["id"]: (p["correct_count"], p["response_ms"], p["alive"])
+        for p in first["players"]
+    }
+    assert sum(p["alive"] for p in first["players"]) == 2
+    assert client.get("/api/rooms/" + rid, headers=students[2][1]).status_code == 200
+    after_animation(client, rid, hh)
+    final_round = expire_round(client, rid, hh)
+    assert final_round["round_outcome"]["replay"]
+    final = after_animation(client, rid, hh)
+    assert final["status"] == "finished" and final["result_reason"] == "all_wrong_final"
+    assert {
+        p["id"]: (p["correct_count"], p["response_ms"], p["alive"])
+        for p in final["players"]
+    } == previous
+    assert final["players"][-1]["id"] == students[2][0]["id"]
+
+
+def test_character_defaults_catalog_validation_and_cross_device_revision(client):
+    student, sh = register(client)
+    teacher, hh = register(client, "teacher")
+    assert student["character"] and teacher["character"]
+    catalog = client.get("/api/characters/catalog").json()
+    assert len(catalog["groups"]["hair"]) >= 30
+    assert len(catalog["groups"]["eyes"]) >= 10
+    assert sum(len(items) for items in catalog["groups"].values()) == 128
+    mine = client.get("/api/characters/me", headers=sh).json()
+    updated = __import__("copy").deepcopy(mine)
+    updated["character"]["body"] = "feminine"
+    updated["character"]["hair"] = "hair-m-09"  # Every hairstyle works on either base.
+    updated["character"]["colors"]["hair"] = "#aa24e7"
+    response = client.put("/api/characters/me", headers=sh, json=updated)
+    assert response.status_code == 200, response.text
+    saved = response.json()
+    assert saved["character"]["colors"]["hair"] == "#AA24E7"
+    assert saved["character_revision"] == mine["character_revision"] + 1
+    assert (
+        client.get("/api/auth/me", headers=sh).json()["character"] == saved["character"]
+    )
+    assert (
+        client.get("/api/characters/me", headers=hh).json()["character"]
+        == teacher["character"]
+    )
+    assert client.put("/api/characters/me", headers=sh, json=updated).status_code == 409
+    invalid = __import__("copy").deepcopy(saved)
+    invalid["character"]["hair"] = "../../private/file.png"
+    assert client.put("/api/characters/me", headers=sh, json=invalid).status_code == 422
+    invalid["character"]["hair"] = "hair-m-00"
+    invalid["character"]["colors"]["hair"] = "url(javascript:alert(1))"
+    assert client.put("/api/characters/me", headers=sh, json=invalid).status_code == 422
+    assert client.put("/api/characters/me", json=updated).status_code == 401
+
+
+def test_custom_character_updates_live_room_and_teacher_renderer_config(client):
+    rid, hh, students = mode_room(client, "spike", count=3)
+    user, sh = students[0]
+    ticket = client.post("/api/auth/socket-ticket", headers=students[1][1]).json()[
+        "ticket"
+    ]
+    with client.websocket_connect(
+        "/ws?ticket=" + ticket, headers={"origin": "http://localhost:8000"}
+    ) as ws:
+        assert ws.receive_json()["type"] == "connected"
+        before = receive_room(ws, "question")
+        me = client.get("/api/characters/me", headers=sh).json()
+        me["character"]["top"] = "top-14"
+        me["character"]["hair"] = "hair-f-10"
+        me["character"]["hat"] = "hat-05"
+        assert client.put("/api/characters/me", headers=sh, json=me).status_code == 200
+        current = receive_room(ws, "question")
+        player = next(p for p in current["players"] if p["id"] == user["id"])
+        assert player["character"]["hair"] == "hair-f-10"
+        assert player["character"]["top"] == "top-14"
+        assert player["character_revision"] == user["character_revision"] + 1
+        assert current["host"]["character"]
+
+
+def fake_generation_provider(monkeypatch, calls, *, invalid_json=False, timeout=False):
+    import httpx
+    import json
+    from app.config import settings
+    from app.services import generation
+
+    monkeypatch.setattr(settings, "ai_api_key", "test-key-never-sent")
+    monkeypatch.setattr(settings, "ai_model", "gpt-4.1-mini")
+    monkeypatch.setattr(settings, "ai_base_url", "https://api.openai.com/v1")
+    original = httpx.AsyncClient
+
+    def handle(request):
+        payload = json.loads(request.content)
+        calls.append(payload)
+        if timeout:
+            raise httpx.ReadTimeout("Test timeout")
+        return httpx.Response(
+            200,
+            json={
+                "model": "gpt-4.1-mini-2025-04-14",
+                "usage": {"prompt_tokens": 1000, "completion_tokens": 400},
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {
+                            "content": "invalid"
+                            if invalid_json
+                            else json.dumps(
+                                {
+                                    "title": "Geometry",
+                                    "questions": [
+                                        {
+                                            "text": f"How many sides does a triangle have? Round {i + 1}",
+                                            "options": ["Three", "Four", "Five", "Six"],
+                                            "correct": 0,
+                                            "seconds": 30,
+                                            "explanation": "A triangle has three sides.",
+                                        }
+                                        for i in range(3)
+                                    ],
+                                }
+                            )
+                        },
+                    }
+                ],
+            },
+        )
+
+    monkeypatch.setattr(
+        generation.httpx,
+        "AsyncClient",
+        lambda **kwargs: original(transport=httpx.MockTransport(handle), **kwargs),
+    )
+
+
+def test_ai_generation_uses_document_caches_and_accounts_usage(client, monkeypatch):
+    from app.models import AiDocumentBudget
+
+    calls = []
+    fake_generation_provider(monkeypatch, calls)
+    user, headers = register(client, "teacher")
+    material = b"A triangle has three sides. A square has four equal sides. A pentagon has five sides."
+
+    def upload(name):
+        return client.post(
+            "/api/games/generate",
+            headers=headers,
+            data={"count": 3, "mode": "standing", "seconds": 12},
+            files={"file": (name, material, "text/plain")},
+        )
+
+    first, second = upload("geometry.txt"), upload("renamed-copy.txt")
+    assert first.status_code == second.status_code == 201
+    assert first.json()["questions"] == second.json()["questions"]
+    assert len(calls) == 1
+    changed_timer = client.post(
+        "/api/games/generate",
+        headers=headers,
+        data={"count": 3, "mode": "standing", "seconds": 25},
+        files={"file": ("geometry.txt", material, "text/plain")},
+    )
+    assert changed_timer.status_code == 201 and len(calls) == 1
+    assert all(q["seconds"] == 25 for q in changed_timer.json()["questions"])
+    assert material.decode() in calls[0]["messages"][1]["content"]
+    assert calls[0]["max_completion_tokens"] == 1250 and calls[0]["n"] == 1
+    assert calls[0]["store"] is False
+    assert all(q["seconds"] == 12 for q in first.json()["questions"])
+    with SessionLocal() as db:
+        row = db.scalar(
+            select(AiDocumentBudget).where(AiDocumentBudget.user_id == user["id"])
+        )
+        assert row.spent_microusd == 1040 < 30000
+        assert row.last_usage["prompt_tokens"] == 1000
+        assert len(row.results) == 1 and row.pending_key is None
+
+
+def test_ai_rejects_over_budget_before_contacting_provider(client, monkeypatch):
+    calls = []
+    fake_generation_provider(monkeypatch, calls)
+    _, headers = register(client, "teacher")
+    response = client.post(
+        "/api/games/generate",
+        headers=headers,
+        data={"count": 30},
+        files={"file": ("large.txt", ("\U00020000" * 170000).encode(), "text/plain")},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "ai_document_budget_exceeded"
+    assert calls == []
+
+
+def test_ai_failed_validation_is_billed_without_paid_retries(client, monkeypatch):
+    from app.models import AiDocumentBudget
+
+    calls = []
+    fake_generation_provider(monkeypatch, calls, invalid_json=True)
+    user, headers = register(client, "teacher")
+    response = client.post(
+        "/api/games/generate",
+        headers=headers,
+        data={"count": 3},
+        files={
+            "file": (
+                "lesson.txt",
+                b"The Earth revolves around the Sun. The Moon revolves around the Earth.",
+                "text/plain",
+            )
+        },
+    )
+    assert response.status_code == 502 and len(calls) == 1
+    with SessionLocal() as db:
+        row = db.scalar(
+            select(AiDocumentBudget).where(AiDocumentBudget.user_id == user["id"])
+        )
+        assert row.spent_microusd == 1040 and not row.results
+
+
+def test_ai_reservations_prevent_duplicates_and_keep_unknown_charges(client):
+    from app.services.ai_budget import reserve, settle
+    from fastapi import HTTPException
+
+    user, _ = register(client, "teacher")
+    with SessionLocal() as a, SessionLocal() as b:
+        reservation, _ = reserve(
+            a, user["id"], "same material", {"mode": "spike"}, 20000
+        )
+        with pytest.raises(HTTPException) as duplicate:
+            reserve(b, user["id"], "same material", {"mode": "standing"}, 20000)
+        assert duplicate.value.detail == "ai_generation_in_progress"
+        settle(a, reservation, None, {})
+        with pytest.raises(HTTPException) as exhausted:
+            reserve(b, user["id"], "same material", {"mode": "standing"}, 20000)
+        assert exhausted.value.detail == "ai_document_budget_exhausted"
+
+
+def test_docx_and_pptx_tables_are_extracted_locally():
+    import io
+    import zipfile
+    from pptx import Presentation as Deck
+    from pptx.util import Inches
+    from app.services.generation import extract
+
+    text = "Photosynthesis uses sunlight, water and carbon dioxide to produce glucose and oxygen."
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr(
+            "word/document.xml",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>'
+            + text
+            + "</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>",
+        )
+    assert text in extract(output.getvalue(), ".docx")
+    deck = Deck()
+    slide = deck.slides.add_slide(deck.slide_layouts[6])
+    table = slide.shapes.add_table(
+        1, 1, Inches(1), Inches(1), Inches(6), Inches(2)
+    ).table
+    table.cell(0, 0).text = text
+    output = io.BytesIO()
+    deck.save(output)
+    assert text in extract(output.getvalue(), ".pptx")
+
+
+def test_standing_keys_drive_jump_and_only_final_island_counts(client, monkeypatch):
+    from app.services import standing
+    from app.schemas import MovementIn
+    from pydantic import ValidationError
+
+    rid, hh, students = mode_room(client, "standing", count=1)
+    user, headers = students[0]
+    clock = [now()]
+    monkeypatch.setattr(standing, "now", lambda: clock[0])
+    with SessionLocal() as db:
+        room = db.get(Room, rid)
+        player = db.scalar(
+            select(Player).where(Player.room_id == rid, Player.user_id == user["id"])
+        )
+        player.motion = standing.spawn(player, clock[0], 0)
+        db.commit()
+        start_x = player.motion["x"]
+        for i in range(19):
+            data = MovementIn(
+                type="move",
+                room_id=rid,
+                question_index=0,
+                dx=-1 if i < 18 else 0,
+                dy=-1 if i < 8 else 0,
+                jump=i == 0,
+                seq=i,
+            )
+            standing.controls(db, room, player, data, "test-connection")
+            clock[0] += timedelta(seconds=0.05)
+            standing.simulate(db, room)
+            db.commit()
+        assert player.motion["choice"] == 0 and not player.motion["jump_start"]
+        assert 0 < start_x - player.motion["x"] < 300
+        with pytest.raises(ValidationError):
+            MovementIn(
+                type="move",
+                room_id=rid,
+                question_index=0,
+                dx=0,
+                dy=0,
+                seq=20,
+                x=0.77,
+                y=0.28,
+            )
+    # Changing island before time runs out replaces the provisional choice;
+    # no Answer record is created by touching the first island.
+    with SessionLocal() as db:
+        assert not db.scalars(select(Answer).where(Answer.room_id == rid)).all()
+    stand_on_island(rid, user["id"], 1)
+    result = expire_round(client, rid, hh)
+    assert result["round_outcome"]["players"][user["id"]]["choice"] == 1
+    assert result["round_outcome"]["players"][user["id"]]["correct"] is True
+
+
+def test_movement_socket_skips_locked_room_without_freezing_server(client):
+    rid, _, students = mode_room(client, "standing", count=2)
+    _, headers = students[0]
+    ticket = client.post("/api/auth/socket-ticket", headers=headers).json()["ticket"]
+    with client.websocket_connect(
+        "/ws?ticket=" + ticket, headers={"origin": "http://localhost:8000"}
+    ) as ws:
+        assert ws.receive_json()["type"] == "connected"
+        receive_room(ws, "question")
+        with SessionLocal() as locked:
+            locked.scalar(select(Room).where(Room.id == rid).with_for_update())
+            ws.send_json(
+                {
+                    "type": "move",
+                    "room_id": rid,
+                    "question_index": 0,
+                    "dx": 1,
+                    "dy": 0,
+                    "jump": False,
+                    "seq": 0,
+                }
+            )
+            ws.send_text("ping")
+            for _ in range(20):
+                if ws.receive_json().get("type") == "pong":
+                    break
+            else:
+                raise AssertionError(
+                    "Movement blocked the event loop behind a room lock"
+                )
+
+
+def test_feedback_persists_authenticated_identity_and_rejects_impersonation(client):
+    from app.models import Feedback
+
+    assert (
+        client.post("/api/feedback", json={"body": "Great learning game"}).status_code
+        == 401
+    )
+    user, headers = register(client)
+    created = client.post(
+        "/api/feedback", headers=headers, json={"body": "  Great learning game!  "}
+    )
+    assert created.status_code == 201
+    with SessionLocal() as db:
+        saved = db.get(Feedback, created.json()["id"])
+        assert saved.body == "Great learning game!"
+        assert saved.user_id == user["id"]
+        assert (
+            saved.user_name == user["name"]
+            and saved.user_public_id == user["public_id"]
+        )
+        assert saved.created_at is not None
+    assert (
+        client.post(
+            "/api/feedback",
+            headers=headers,
+            json={"body": "Another review", "user_id": "forged-user"},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post("/api/feedback", headers=headers, json={"body": "   "}).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/feedback", headers=headers, json={"body": "x" * 3001}
+        ).status_code
+        == 422
+    )

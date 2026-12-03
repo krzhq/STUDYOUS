@@ -69,21 +69,60 @@ async function islandJump(
   sideMs = 480,
 ) {
   await page.locator(".pixel-stage[data-ready=true]").focus();
+  // Exercise real simultaneous touch pointers on the phone, including jump.
+  const touch = page.viewportSize().width < 500;
+  if (touch) await page.locator(".standing-controls").scrollIntoViewIfNeeded();
+  const cdp = touch ? await page.context().newCDPSession(page) : null;
+  const points = new Map();
+  const down = async (key) => {
+    if (!cdp) return page.keyboard.down(key);
+    const selector =
+      key === "Space"
+        ? ".standing-jump"
+        : ".standing-dpad ." +
+          {
+            KeyA: "ArrowLeft",
+            KeyD: "ArrowRight",
+            KeyW: "ArrowUp",
+            KeyS: "ArrowDown",
+          }[key];
+    const box = await page.locator(selector).boundingBox();
+    points.set(key, {
+      x: box.x + box.width / 2,
+      y: box.y + box.height / 2,
+      id: { KeyA: 1, KeyD: 2, KeyW: 3, KeyS: 4, Space: 5 }[key],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [...points.values()],
+    });
+  };
+  const up = async (key) => {
+    if (!cdp) return page.keyboard.up(key);
+    const ended = points.get(key);
+    points.delete(key);
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [ended],
+    });
+  };
   if (warmup) {
-    await page.keyboard.down(direction);
+    await down(direction);
     await page.waitForTimeout(warmup);
-    await page.keyboard.up(direction);
+    await up(direction);
   }
-  await page.keyboard.down(direction);
-  await page.keyboard.down(vertical);
-  await page.keyboard.down("Space");
+  if (touch) await down("Space");
+  await down(direction);
+  await down(vertical);
+  if (!touch) await down("Space");
   await page.waitForTimeout(40);
-  await page.keyboard.up("Space");
+  await up("Space");
   await page.waitForTimeout(diagonalMs - 40);
-  await page.keyboard.up(vertical);
+  await up(vertical);
   await page.waitForTimeout(sideMs);
-  await page.keyboard.up(direction);
+  await up(direction);
   await page.waitForTimeout(350);
+  if (cdp) await cdp.detach();
 }
 try {
   await register(teacher, "Arena Teacher", "teacher");
@@ -165,6 +204,11 @@ try {
     ["spike", "Spike Arena"],
     ["standing", "Last One Standing"],
   ]) {
+    if (
+      process.env.STUDYOUS_TEST_GAME &&
+      process.env.STUDYOUS_TEST_GAME !== mode
+    )
+      continue;
     await teacher.goto(base + "/r404m");
     await teacher.locator(".mode-card").filter({ hasText: title }).click();
     await teacher

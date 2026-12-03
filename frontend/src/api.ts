@@ -10,7 +10,7 @@ export function sendGameInput(
   jump: boolean,
   seq: number,
 ) {
-  if (gameSocket?.readyState === WebSocket.OPEN)
+  if (gameSocket?.readyState === WebSocket.OPEN) {
     gameSocket.send(
       JSON.stringify({
         type: "move",
@@ -22,6 +22,9 @@ export function sendGameInput(
         seq,
       }),
     );
+    return true;
+  }
+  return false;
 }
 let refreshing: Promise<any> | null = null;
 export function setToken(value: string) {

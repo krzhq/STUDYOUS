@@ -784,7 +784,7 @@ class BattleScene extends Phaser.Scene {
         right = this.keys.has("KeyD") || this.keys.has("ArrowRight");
       const up = this.keys.has("KeyW") || this.keys.has("ArrowUp"),
         down = this.keys.has("KeyS") || this.keys.has("ArrowDown");
-      sendGameInput(
+      const sent = sendGameInput(
         r.id,
         r.question_index,
         Number(right) - Number(left),
@@ -793,7 +793,7 @@ class BattleScene extends Phaser.Scene {
         this.inputSeq++,
       );
       this.lastInput = time;
-      this.jumpQueued = false;
+      if (sent) this.jumpQueued = false;
     }
     this.actors.forEach((a) => {
       if (a.sprite.anims.currentAnim?.key.startsWith("idle") && !this.reduced)

@@ -5,6 +5,7 @@ from collections import defaultdict
 class Hub:
     def __init__(self):
         self.connections = defaultdict(set)
+        self.clock_wakeup = None
 
     async def send(self, user_ids, payload):
         async def one(ws):
@@ -29,3 +30,8 @@ hub = Hub()
 async def publish(events):
     """Send plain payloads after the caller has released every DB connection."""
     await asyncio.gather(*(hub.send(user_ids, payload) for user_ids, payload in events))
+
+
+async def wake_clock():
+    if hub.clock_wakeup is not None:
+        hub.clock_wakeup.set()

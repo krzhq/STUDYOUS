@@ -1090,7 +1090,8 @@ def stand_on_island(rid, user_id, choice):
     from app.services.standing import spawn, ISLANDS
 
     with SessionLocal() as db:
-        room = db.get(Room, rid)
+        # Serialize deliberate test positioning with the real background clock.
+        room = db.scalar(select(Room).where(Room.id == rid).with_for_update())
         p = db.scalar(
             select(Player).where(Player.room_id == rid, Player.user_id == user_id)
         )
@@ -1545,6 +1546,114 @@ def test_movement_socket_skips_locked_room_without_freezing_server(client):
                 raise AssertionError(
                     "Movement blocked the event loop behind a room lock"
                 )
+
+
+def test_input_mailbox_preserves_jump_and_newer_keys():
+    from app.schemas import MovementIn
+    from app.services.inputs import InputMailbox
+
+    mailbox = InputMailbox()
+    rid = "a" * 32
+
+    def send(seq, jump=False, dx=1):
+        mailbox.submit(
+            "user",
+            "socket",
+            MovementIn(
+                type="move",
+                room_id=rid,
+                question_index=0,
+                dx=dx,
+                dy=0,
+                jump=jump,
+                seq=seq,
+            ),
+        )
+
+    send(1, jump=True)
+    send(2)
+    consumed = mailbox.for_room(rid)
+    assert consumed[0].data.jump
+    send(3, dx=-1)
+    mailbox.acknowledge(consumed)
+    latest = mailbox.for_room(rid)
+    assert latest[0].data.dx == -1 and not latest[0].data.jump
+    send(4, jump=True)
+    mailbox.acknowledge(latest)
+    assert mailbox.for_room(rid)[0].data.jump
+    mailbox.disconnect("user", "old-socket")
+    assert mailbox.for_room(rid)
+    mailbox.disconnect("user", "socket")
+    assert not mailbox.for_room(rid)
+
+
+def test_queued_jump_survives_room_lock_and_delayed_tick(client, monkeypatch):
+    from app import main
+    from app.schemas import MovementIn
+    from app.services import standing
+    from app.services.inputs import InputMailbox
+
+    monkeypatch.setattr(main, "active_room_ids", lambda: [])
+    mailbox = InputMailbox()
+    monkeypatch.setattr(main, "inputs", mailbox)
+    rid, _, students = mode_room(client, "standing", count=2)
+    uid = students[0][0]["id"]
+    clock = [now()]
+    monkeypatch.setattr(standing, "now", lambda: clock[0])
+    with SessionLocal() as db:
+        player = db.scalar(
+            select(Player).where(Player.room_id == rid, Player.user_id == uid)
+        )
+        player.motion = standing.spawn(player, clock[0], 0)
+        start_x = player.motion["x"]
+        db.commit()
+    mailbox.submit(
+        uid,
+        "socket",
+        MovementIn(
+            type="move",
+            room_id=rid,
+            question_index=0,
+            dx=-1,
+            dy=-1,
+            jump=True,
+            seq=1,
+        ),
+    )
+    with SessionLocal() as locked:
+        locked.scalar(select(Room).where(Room.id == rid).with_for_update())
+        assert main.tick_room_events(rid) == []
+        assert mailbox.for_room(rid)[0].data.jump
+    clock[0] += timedelta(seconds=0.6)
+    main.tick_room_events(rid)
+    assert not mailbox.for_room(rid)
+    with SessionLocal() as db:
+        player = db.scalar(
+            select(Player).where(Player.room_id == rid, Player.user_id == uid)
+        )
+        assert player.motion["x"] < start_x - 100
+        assert player.motion["jump_start"] and not player.motion["fall_start"]
+        previous_x = player.motion["x"]
+    mailbox.submit(
+        uid,
+        "socket",
+        MovementIn(
+            type="move",
+            room_id=rid,
+            question_index=0,
+            dx=-1,
+            dy=0,
+            jump=False,
+            seq=2,
+        ),
+    )
+    clock[0] += timedelta(seconds=0.1)
+    main.tick_room_events(rid)
+    with SessionLocal() as db:
+        player = db.scalar(
+            select(Player).where(Player.room_id == rid, Player.user_id == uid)
+        )
+        assert player.motion["x"] < previous_x
 
 
 def test_feedback_persists_authenticated_identity_and_rejects_impersonation(client):

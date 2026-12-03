@@ -11,6 +11,7 @@ from ..models import Player, now
 WIDTH, HEIGHT = 960, 600
 ISLANDS = [(0.23, 0.28), (0.77, 0.28), (0.23, 0.70), (0.77, 0.70)]
 JUMP_SECONDS = 0.85
+INPUT_TIMEOUT = 1.25  # Allow hosted DB/network latency; key-up still stops immediately.
 
 
 def surface(x, y):
@@ -56,7 +57,7 @@ def simulate(db, room):
         if state.get("round") != room.question_index:
             state = spawn(player, room.question_started, room.question_index)
         previous = datetime.fromisoformat(state["time"])
-        dt = max(0, min(0.25, (at - previous).total_seconds()))
+        dt = max(0, min(1.0, (at - previous).total_seconds()))
         if dt <= 0:
             continue
         elapsed = 0.0
@@ -72,7 +73,7 @@ def simulate(db, room):
                 continue
             if (
                 moment - datetime.fromisoformat(state["input_at"])
-            ).total_seconds() > 0.35:
+            ).total_seconds() > INPUT_TIMEOUT:
                 state["dx"] = state["dy"] = 0
             if (
                 state.pop("jump_request", False)
@@ -114,7 +115,7 @@ def simulate(db, room):
     return True
 
 
-def controls(db, room, player, data, source):
+def controls(db, room, player, data, source, *, commit=True, received_at=None):
     if (
         room.mode != "standing"
         or room.status != "question"
@@ -127,11 +128,16 @@ def controls(db, room, player, data, source):
     if state.get("source") == source and data.seq <= state.get("seq", -1):
         return
     state.update(
-        dx=data.dx, dy=data.dy, input_at=now().isoformat(), seq=data.seq, source=source
+        dx=data.dx,
+        dy=data.dy,
+        input_at=(received_at or now()).isoformat(),
+        seq=data.seq,
+        source=source,
     )
     state["jump_request"] = bool(state.get("jump_request") or data.jump)
     player.motion = state
-    db.commit()
+    if commit:
+        db.commit()
 
 
 def render_motion(player, at=None):
@@ -154,7 +160,8 @@ def render_motion(player, at=None):
     moving = (
         not state.get("fall_start")
         and state.get("input_at")
-        and (at - datetime.fromisoformat(state["input_at"])).total_seconds() <= 0.35
+        and (at - datetime.fromisoformat(state["input_at"])).total_seconds()
+        <= INPUT_TIMEOUT
     )
     return {
         "airborne": bool(state.get("jump_start")),

@@ -20,8 +20,9 @@ from .models import Credential, Player, Room, now
 from .routers import auth, characters, feedback, games, rooms, social, study
 from .schemas import MovementIn
 from .security import digest
+from .services.inputs import inputs
 from .services.media import media_storage
-from .services.realtime import hub, publish
+from .services.realtime import hub, publish, wake_clock
 from .services.rooms import (
     broadcast_presence,
     motion_events,
@@ -48,11 +49,44 @@ def tick_room_events(room_id):
         room = db.scalar(
             select(Room).where(Room.id == room_id).with_for_update(skip_locked=True)
         )
-        if room and tick_room(db, room):
-            return room_events(db, room)
-        if room and getattr(room, "motion_changed", False):
-            return motion_events(db, room)
-        return []
+        if not room:
+            return []  # Keep pending one-shot jumps when another request holds the room.
+        pending = inputs.for_room(room_id)
+        if pending and room.mode == "standing" and room.status == "question":
+            players = {
+                p.user_id: p
+                for p in db.scalars(select(Player).where(Player.room_id == room_id))
+            }
+            deadline = (
+                room.question_started.timestamp()
+                + room.questions[room.question_index]["seconds"]
+            )
+            for item in pending:
+                if item.received_at.timestamp() > deadline:
+                    continue
+                try:
+                    controls(
+                        db,
+                        room,
+                        players.get(item.user_id),
+                        item.data,
+                        item.source,
+                        commit=False,
+                        received_at=item.received_at,
+                    )
+                except HTTPException:
+                    pass
+        changed = tick_room(db, room)
+        events = (
+            room_events(db, room)
+            if changed
+            else motion_events(db, room)
+            if getattr(room, "motion_changed", False)
+            else []
+        )
+        db.commit()
+    inputs.acknowledge(pending)  # Clear jumps only after successful persistence.
+    return events
 
 
 async def room_clock():
@@ -65,11 +99,19 @@ async def room_clock():
                 await publish(events)
         except Exception:
             log.exception("Room clock failed")
-        await asyncio.sleep(0.08 if room_ids else 1)
+        if room_ids or hub.clock_wakeup is None:
+            await asyncio.sleep(0.08 if room_ids else 1)
+        else:
+            try:
+                await asyncio.wait_for(hub.clock_wakeup.wait(), timeout=1)
+            except TimeoutError:
+                pass
+            hub.clock_wakeup.clear()
 
 
 @asynccontextmanager
 async def lifespan(app):
+    hub.clock_wakeup = asyncio.Event()
     task = asyncio.create_task(room_clock())
     try:
         yield
@@ -163,30 +205,6 @@ def consume_socket_ticket(ticket):
         return user_id
 
 
-def process_movement(user_id, data, connection_key):
-    with SessionLocal() as db:
-        player = db.scalar(
-            select(Player).where(
-                Player.room_id == data.room_id, Player.user_id == user_id
-            )
-        )
-        if not player or not player.alive:
-            return []
-        room = db.scalar(
-            select(Room)
-            .where(Room.id == data.room_id)
-            .with_for_update(skip_locked=True)
-        )
-        if not room:
-            return []
-        events = room_events(db, room) if tick_room(db, room) else []
-        try:
-            controls(db, room, player, data, connection_key)
-        except HTTPException:
-            pass  # A just-resolved round still needs its state broadcast.
-        return events
-
-
 @app.websocket("/ws")
 async def websocket(ws: WebSocket):
     if ws.headers.get("origin") not in settings.origins:
@@ -214,23 +232,19 @@ async def websocket(ws: WebSocket):
                 if time.monotonic() - last_move < 0.035:
                     continue
                 last_move = time.monotonic()
-                events = []
                 try:
                     data = MovementIn.model_validate_json(message)
-                    events = await run_db(
-                        process_movement, user_id, data, connection_key
-                    )
-                except (ValidationError, HTTPException):
+                    inputs.submit(user_id, connection_key, data)
+                    await wake_clock()
+                except ValidationError:
                     pass  # Stale/forged inputs never change the world or answers.
-                except (DatabaseTimeout, OperationalError):
-                    continue  # Drop this input; keep the socket and login alive.
-                await publish(events)
             else:
                 await ws.close(code=1008)
                 break
     except (WebSocketDisconnect, TimeoutError, RuntimeError):
         pass
     finally:
+        inputs.disconnect(user_id, connection_key)
         hub.connections[user_id].discard(ws)
         await broadcast_presence(user_id)
 

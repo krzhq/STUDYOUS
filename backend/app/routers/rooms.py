@@ -1,33 +1,35 @@
 import secrets
 from datetime import timedelta
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import JSONResponse
-from sqlalchemy import select, func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+
 from ..database import get_db
 from ..models import (
-    User,
-    Game,
-    Room,
-    Player,
     Answer,
-    Message,
-    Invitation,
     Friendship,
+    Game,
+    Invitation,
+    Message,
+    Player,
+    Room,
+    User,
     now,
 )
-from ..schemas import RoomIn, JoinIn, AnswerIn, MessageIn, InviteIn
-from ..security import current_user, teacher, rate_limit
+from ..schemas import AnswerIn, InviteIn, JoinIn, MessageIn, RoomIn
+from ..security import current_user, rate_limit, teacher
+from ..services.realtime import hub, publish, wake_clock
 from ..services.rooms import (
-    member_room,
-    snapshot,
-    reveal,
     advance,
-    room_events,
+    member_room,
+    reveal,
     room_bundle,
+    room_events,
+    snapshot,
     tick_room,
 )
-from ..services.realtime import hub, publish
 
 router = APIRouter(prefix="/api/rooms", tags=["rooms"])
 
@@ -193,6 +195,7 @@ def next_question(
             raise HTTPException(409, "round_transition")
         advance(db, room)
     result, events = prepare_response(db, room, user.id)
+    background.add_task(wake_clock)
     background.add_task(publish, events)
     return result
 

@@ -2,8 +2,8 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "version": 2,
   "framework": null,
-  "installCommand": "rm -f package-lock.json frontend/package-lock.json && npm install --include=optional && npm --prefix frontend install --no-save @rollup/rollup-linux-x64-gnu",
-  "buildCommand": "npm run build",
+  "installCommand": "rm -rf node_modules frontend/node_modules package-lock.json frontend/package-lock.json && npm install --prefix frontend --no-workspaces --include=optional",
+  "buildCommand": "npm --prefix frontend run build",
   "outputDirectory": "frontend/dist",
   "rewrites": [
     {

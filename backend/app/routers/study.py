@@ -12,7 +12,9 @@ router = APIRouter(prefix="/api/study", tags=["study"])
 
 
 @router.get("/subjects")
-def subjects(user: User = Depends(current_user), db: Session = Depends(get_db)):
+def subjects(
+    user: User = Depends(current_user), db: Session = Depends(get_db, scope="function")
+):
     return [
         {"id": s.id, "name": s.name}
         for s in db.scalars(
@@ -23,7 +25,9 @@ def subjects(user: User = Depends(current_user), db: Session = Depends(get_db)):
 
 @router.post("/subjects", status_code=201)
 def create_subject(
-    data: NameIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+    data: NameIn,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db, scope="function"),
 ):
     if (
         len(
@@ -44,7 +48,9 @@ def create_subject(
 
 @router.delete("/subjects/{subject_id}")
 def archive(
-    subject_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)
+    subject_id: str,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db, scope="function"),
 ):
     subject = db.get(Subject, subject_id)
     if not subject or subject.user_id != user.id:
@@ -58,7 +64,9 @@ def archive(
 
 
 @router.get("/session")
-def session(user: User = Depends(current_user), db: Session = Depends(get_db)):
+def session(
+    user: User = Depends(current_user), db: Session = Depends(get_db, scope="function")
+):
     return serialize(active_session(db, user.id, True))
 
 
@@ -66,7 +74,7 @@ def session(user: User = Depends(current_user), db: Session = Depends(get_db)):
 def start(
     data: StartSession,
     user: User = Depends(current_user),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ):
     db.scalar(select(User).where(User.id == user.id).with_for_update())
     if active_session(db, user.id, True):
@@ -89,7 +97,7 @@ def action(
     session_id: str,
     action: Literal["pause", "resume", "finish"],
     user: User = Depends(current_user),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ):
     session = db.scalar(
         select(StudySession)
@@ -113,6 +121,6 @@ def action(
 def stats(
     period: Literal["day", "week", "month", "year"] = "week",
     user: User = Depends(current_user),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ):
     return statistics(db, user, period)

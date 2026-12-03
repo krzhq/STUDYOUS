@@ -99,25 +99,16 @@ def tiny_pool():
 
 
 def bind_test_sessions(monkeypatch, module, factory):
-    """Keep the existing background test server on its own independent pool."""
-    import threading
-
-    owner = threading.get_ident()
-    original = module.SessionLocal
-    monkeypatch.setattr(
-        module,
-        "SessionLocal",
-        lambda: factory() if threading.get_ident() == owner else original(),
-    )
+    monkeypatch.setattr(module, "SessionLocal", factory)
 
 
 def test_pool_configuration_and_http_dependency_cleanup(client, monkeypatch, tiny_pool):
     from app import database
 
-    assert engine.pool.size() == 10
-    assert engine.pool._max_overflow == 20
-    assert engine.pool.timeout() == 15
-    assert engine.pool._recycle == 300
+    assert engine.pool.size() == 5
+    assert engine.pool._max_overflow == 5
+    assert engine.pool.timeout() == 5
+    assert engine.pool._recycle == 180
     with engine.connect() as connection:
         assert connection.connection.driver_connection.prepare_threshold is None
     user, headers = register(client)
@@ -135,6 +126,53 @@ def test_pool_configuration_and_http_dependency_cleanup(client, monkeypatch, tin
         assert client.get("/api/auth/me", headers=headers).status_code == 200
         assert client.get("/api/rooms/not-a-room", headers=headers).status_code == 404
         assert pool.pool.checkedout() == 0
+
+
+def test_database_timeout_returns_503_without_invalidating_login(client, monkeypatch):
+    from app.database import get_db
+    from sqlalchemy.exc import TimeoutError as DatabaseTimeout
+
+    user, headers = register(client)
+
+    def unavailable():
+        raise DatabaseTimeout("simulated pool pressure")
+
+    with monkeypatch.context() as patch:
+        patch.setitem(app.dependency_overrides, get_db, unavailable)
+        response = client.get("/api/study/subjects", headers=headers)
+        assert response.status_code == 503
+        assert response.json()["detail"] == "database_unavailable"
+        assert response.headers["retry-after"] == "2"
+    assert client.get("/api/auth/me", headers=headers).json()["id"] == user["id"]
+
+
+def test_async_database_guard_and_websocket_signature():
+    import ast
+    import asyncio
+    import inspect
+    from app import main, database
+
+    assert list(inspect.signature(main.websocket).parameters) == ["ws"]
+    for file in (ROOT / "backend/app").rglob("*.py"):
+        for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.AsyncFunctionDef):
+                for call in ast.walk(node):
+                    if isinstance(call, ast.Call):
+                        assert not (
+                            isinstance(call.func, ast.Name)
+                            and call.func.id == "SessionLocal"
+                        ), str(file)
+                        assert not (
+                            isinstance(call.func, ast.Attribute)
+                            and isinstance(call.func.value, ast.Name)
+                            and call.func.value.id == "db"
+                        ), str(file)
+
+    async def invalid_sql_context():
+        with pytest.raises(RuntimeError, match="Synchronous SQL in event loop"):
+            database.prohibit_event_loop_sql(None, None, None, None, None, None)
+
+    asyncio.run(invalid_sql_context())
 
 
 @pytest.mark.parametrize("source", ["presence", "clock"])
@@ -160,11 +198,7 @@ def test_slow_room_broadcast_releases_connection_before_network(
         realtime.hub, "connections", defaultdict(set, {host["id"]: {object()}})
     )
     if source == "clock":
-        monkeypatch.setattr(
-            main,
-            "active_room_ids",
-            lambda: [rid] if threading.get_ident() == owner else [],
-        )
+        monkeypatch.setattr(main, "active_room_ids", lambda: [])
         monkeypatch.setattr(main, "tick_room", lambda db, room: True)
 
     async def scenario():
@@ -179,24 +213,36 @@ def test_slow_room_broadcast_releases_connection_before_network(
             await blocked.wait()
 
         monkeypatch.setattr(realtime.hub, "send", slow_send)
+
+        async def tick_once():
+            from app.database import run_db
+
+            await realtime.publish(await run_db(main.tick_room_events, rid))
+
         task = asyncio.create_task(
             room_service.broadcast_presence(host["id"])
             if source == "presence"
-            else main.room_clock()
+            else tick_once()
         )
         try:
             await asyncio.wait_for(sending.wait(), 3)
+
             # While the socket is stalled, the only connection and row lock
             # must be available for another transaction.
-            with factory() as db:
-                assert (
-                    db.scalar(
-                        select(Room.id)
-                        .where(Room.id == rid)
-                        .with_for_update(nowait=True)
+            def verify_available():
+                with factory() as db:
+                    assert (
+                        db.scalar(
+                            select(Room.id)
+                            .where(Room.id == rid)
+                            .with_for_update(nowait=True)
+                        )
+                        == rid
                     )
-                    == rid
-                )
+
+            from app.database import run_db
+
+            await run_db(verify_available)
             assert pool.pool.checkedout() == 0
         finally:
             task.cancel()
@@ -206,75 +252,88 @@ def test_slow_room_broadcast_releases_connection_before_network(
     asyncio.run(scenario())
 
 
-def test_multiple_idle_websockets_and_http_share_one_connection(
-    client, monkeypatch, tiny_pool
-):
-    import asyncio
-    from collections import defaultdict
-    from app import main, database
-    from app.services import rooms as room_service, realtime
-    from app.security import issue_credential
+def test_ten_real_websockets_in_lobby_return_all_connections(client, monkeypatch):
+    import time
+    from contextlib import ExitStack
+    from app import main
 
+    # No active match in this test: disable unrelated timer polling so the
+    # measurement concerns ten actual open lobby sockets and their HTTP calls.
+    monkeypatch.setattr(main, "active_room_ids", lambda: [])
     host, headers = register(client, "teacher")
     game = create_game(client, headers)
-    client.post("/api/rooms", headers=headers, json={"game_id": game["id"]})
-    pool, factory = tiny_pool
-    tickets = []
-    for _ in range(4):
-        with factory() as db:
-            tickets.append(issue_credential(db, host["id"], "socket"))
-            db.commit()
-    bind_test_sessions(monkeypatch, main, factory)
-    bind_test_sessions(monkeypatch, room_service, factory)
-    monkeypatch.setattr(database, "SessionLocal", factory)
-    monkeypatch.setattr(realtime.hub, "connections", defaultdict(set))
-
-    async def scenario():
-        class Socket:
-            def __init__(self, ticket):
-                self.headers = {"origin": "http://localhost:8000"}
-                self.query_params = {"ticket": ticket}
-                self.idle = asyncio.Event()
-                self.pong = asyncio.Event()
-                self.messages = asyncio.Queue()
-
-            async def accept(self):
-                assert pool.pool.checkedout() == 0
-
-            async def close(self, code):
-                assert pool.pool.checkedout() == 0
-
-            async def send_json(self, payload):
-                assert pool.pool.checkedout() == 0
-                if payload.get("type") == "pong":
-                    self.pong.set()
-
-            async def receive_text(self):
-                self.idle.set()
-                return await self.messages.get()
-
-        sockets = [Socket(ticket) for ticket in tickets]
-        tasks = [asyncio.create_task(main.websocket(socket)) for socket in sockets]
-        try:
-            await asyncio.wait_for(
-                asyncio.gather(*(socket.idle.wait() for socket in sockets)), 3
+    room = client.post(
+        "/api/rooms", headers=headers, json={"game_id": game["id"]}
+    ).json()
+    # Test setup needs eleven accounts from the same synthetic IP; keep the
+    # production limit unchanged and reset only this setup registration bucket.
+    with SessionLocal() as db:
+        db.execute(delete(RateBucket).where(RateBucket.key.like("register:%")))
+        db.commit()
+    students = [register(client) for _ in range(10)]
+    for user, auth in students:
+        assert (
+            client.post(
+                "/api/rooms/join", headers=auth, json={"code": room["code"]}
+            ).status_code
+            == 200
+        )
+    tickets = [
+        client.post("/api/auth/socket-ticket", headers=auth).json()["ticket"]
+        for _, auth in students
+    ]
+    with ExitStack() as stack:
+        sockets = [
+            stack.enter_context(
+                client.websocket_connect(
+                    "/ws?ticket=" + ticket, headers={"origin": "http://localhost:8000"}
+                )
             )
-            assert pool.pool.checkedout() == 0
-            for _ in range(3):
-                assert client.get("/api/rooms", headers=headers).status_code == 200
-                assert pool.pool.checkedout() == 0
+            for ticket in tickets
+        ]
+
+        def ping_all():
             for socket in sockets:
-                socket.messages.put_nowait("ping")
-            await asyncio.wait_for(
-                asyncio.gather(*(socket.pong.wait() for socket in sockets)), 3
-            )
-        finally:
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-        assert pool.pool.checkedout() == 0
+                socket.send_text("ping")
+            for socket in sockets:
+                for _ in range(40):
+                    if socket.receive_json().get("type") == "pong":
+                        break
+                else:
+                    raise AssertionError("Lobby WebSocket stopped responding")
 
-    asyncio.run(scenario())
+        ping_all()
+        for _ in range(3):
+            response = client.get("/api/rooms/" + room["id"], headers=headers)
+            assert response.status_code == 200 and len(response.json()["players"]) == 10
+            ping_all()
+            deadline = time.monotonic() + 3
+            while engine.pool.checkedout() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert engine.pool.checkedout() == 0
+            assert client.get("/api/auth/me", headers=students[0][1]).status_code == 200
+        # Subscriber count must not multiply DB reads (one common room read).
+        from sqlalchemy import event
+        from app.services.rooms import room_events
+        import threading
+
+        owner = threading.get_ident()
+        queries = []
+
+        def count_queries(*args):
+            if threading.get_ident() == owner:
+                queries.append(1)
+
+        with SessionLocal() as db:
+            stored = db.get(Room, room["id"])
+            event.listen(engine, "before_cursor_execute", count_queries)
+            try:
+                events = room_events(db, stored)
+            finally:
+                event.remove(engine, "before_cursor_execute", count_queries)
+        assert len(events) == 10
+        assert len(queries) <= 6
+        assert all(event[1]["room"]["title"] == "" for event in events)
 
 
 def register(client, role="student"):

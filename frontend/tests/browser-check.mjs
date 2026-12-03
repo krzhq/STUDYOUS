@@ -211,6 +211,48 @@ try {
     await student.locator(".page-head h1").waitFor();
     await checkWidth(student);
   }
+  // A temporary DB/provider outage must not turn an authenticated user out.
+  const outage = teacher.waitForResponse(
+    (r) => r.url().endsWith("/api/auth/refresh") && r.status() === 503,
+  );
+  await teacher.route(
+    "**/api/auth/refresh",
+    (route) =>
+      route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "database_unavailable" }),
+      }),
+    { times: 1 },
+  );
+  await teacher.route(
+    "**/api/study/session",
+    (route) =>
+      route.fulfill({
+        status: 401,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "auth_required" }),
+      }),
+    { times: 1 },
+  );
+  await teacher.evaluate(() => {
+    window.__unexpectedSignOut = false;
+    window.addEventListener("signed-out", () => {
+      window.__unexpectedSignOut = true;
+    });
+  });
+  await teacher.locator('header nav a[href="/study"]').click();
+  await outage;
+  await teacher.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  assert.equal(await teacher.evaluate(() => window.__unexpectedSignOut), false);
+  assert.equal(await teacher.locator(".header .profile-link").count(), 1);
+  await teacher.unroute("**/api/auth/refresh");
+  await teacher.unroute("**/api/study/session");
   await teacher.goto(base + "/while");
   await teacher.screenshot({
     path: ".runtime/while-desktop.png",

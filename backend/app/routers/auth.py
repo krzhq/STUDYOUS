@@ -40,7 +40,10 @@ def tokens(db, user, response):
 
 @router.post("/register", status_code=201, dependencies=[Depends(safe_origin)])
 def register(
-    data: Register, request: Request, response: Response, db: Session = Depends(get_db)
+    data: Register,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db, scope="function"),
 ):
     rate_limit(db, f"register:{request.client.host}", 10, 3600)
     user = User(
@@ -62,7 +65,10 @@ def register(
 
 @router.post("/login", dependencies=[Depends(safe_origin)])
 def login(
-    data: Login, request: Request, response: Response, db: Session = Depends(get_db)
+    data: Login,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db, scope="function"),
 ):
     rate_limit(db, f"login:{request.client.host}", 20, 300)
     user = db.scalar(select(User).where(User.email == str(data.email).lower()))
@@ -73,7 +79,11 @@ def login(
 
 
 @router.post("/refresh", dependencies=[Depends(safe_origin)])
-def refresh(request: Request, response: Response, db: Session = Depends(get_db)):
+def refresh(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db, scope="function"),
+):
     raw = request.cookies.get("studyous_refresh", "")
     try:
         payload = jwt.decode(
@@ -103,7 +113,11 @@ def refresh(request: Request, response: Response, db: Session = Depends(get_db))
 
 
 @router.post("/logout", dependencies=[Depends(safe_origin)])
-def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+def logout(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db, scope="function"),
+):
     db.execute(
         delete(Credential).where(
             Credential.id == digest(request.cookies.get("studyous_refresh", ""))
@@ -127,15 +141,22 @@ def me(user: User = Depends(current_user)):
 
 @router.patch("/me")
 def update_me(
-    data: ProfileIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+    data: ProfileIn,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db, scope="function"),
 ):
+    user = db.get(User, user.id)
+    if user is None:
+        raise HTTPException(401, "auth_required")
     user.name = data.name
     db.commit()
     return public_user(user)
 
 
 @router.post("/socket-ticket")
-def ticket(user: User = Depends(current_user), db: Session = Depends(get_db)):
+def ticket(
+    user: User = Depends(current_user), db: Session = Depends(get_db, scope="function")
+):
     rate_limit(db, f"ticket:{user.id}", 40)
     raw = issue_credential(db, user.id, "socket")
     db.commit()

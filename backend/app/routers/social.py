@@ -1,28 +1,29 @@
 import io
-from datetime import timedelta, datetime, time
+from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from PIL import Image, UnidentifiedImageError
-from sqlalchemy import select, or_, func
-from sqlalchemy.orm import Session
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
-from ..database import get_db
+from sqlalchemy.orm import Session
+
+from ..database import SessionLocal, get_db, run_db
 from ..models import (
-    User,
     Friendship,
     Invitation,
     Room,
     StudySegment,
     StudySession,
-    Achievement,
-    uid,
+    User,
     now,
+    uid,
 )
 from ..schemas import FriendIn
 from ..security import current_user, public_user, rate_limit
 from ..services.media import media_storage
-from ..services.study import elapsed
 from ..services.realtime import hub
+from ..services.study import elapsed
 
 router = APIRouter(prefix="/api", tags=["social"])
 
@@ -36,7 +37,9 @@ def friendships(db, user_id):
 
 
 @router.get("/friends")
-def friends(user: User = Depends(current_user), db: Session = Depends(get_db)):
+def friends(
+    user: User = Depends(current_user), db: Session = Depends(get_db, scope="function")
+):
     result = []
     for f in friendships(db, user.id):
         other = db.get(User, f.high_id if f.low_id == user.id else f.low_id)
@@ -63,8 +66,11 @@ def friends(user: User = Depends(current_user), db: Session = Depends(get_db)):
 
 
 @router.post("/friends", status_code=201)
-async def request_friend(
-    data: FriendIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+def request_friend(
+    data: FriendIn,
+    background: BackgroundTasks,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db, scope="function"),
 ):
     rate_limit(db, f"friend:{user.id}", 30, 3600)
     db.scalar(select(User).where(User.id == user.id).with_for_update())
@@ -86,15 +92,16 @@ async def request_friend(
         raise HTTPException(409, "friend_exists")
     recipient = other.id
     db.close()
-    await hub.send([recipient], {"type": "friends"})
+    background.add_task(hub.send, [recipient], {"type": "friends"})
     return {"ok": True}
 
 
 @router.post("/friends/{friendship_id}/accept")
-async def accept(
+def accept(
     friendship_id: str,
+    background: BackgroundTasks,
     user: User = Depends(current_user),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ):
     f = db.get(Friendship, friendship_id)
     if not f or user.id not in (f.low_id, f.high_id) or f.sender_id == user.id:
@@ -103,15 +110,16 @@ async def accept(
     db.commit()
     recipients = [f.low_id, f.high_id]
     db.close()
-    await hub.send(recipients, {"type": "friends"})
+    background.add_task(hub.send, recipients, {"type": "friends"})
     return {"ok": True}
 
 
 @router.delete("/friends/{friendship_id}")
-async def remove(
+def remove(
     friendship_id: str,
+    background: BackgroundTasks,
     user: User = Depends(current_user),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ):
     f = db.get(Friendship, friendship_id)
     if not f or user.id not in (f.low_id, f.high_id):
@@ -120,12 +128,14 @@ async def remove(
     db.delete(f)
     db.commit()
     db.close()
-    await hub.send(ids, {"type": "friends"})
+    background.add_task(hub.send, ids, {"type": "friends"})
     return {"ok": True}
 
 
 @router.get("/invitations")
-def invitations(user: User = Depends(current_user), db: Session = Depends(get_db)):
+def invitations(
+    user: User = Depends(current_user), db: Session = Depends(get_db, scope="function")
+):
     rows = db.execute(
         select(Invitation, Room, User)
         .join(Room, Invitation.room_id == Room.id)
@@ -147,7 +157,7 @@ def invitations(user: User = Depends(current_user), db: Session = Depends(get_db
 def decline(
     invitation_id: str,
     user: User = Depends(current_user),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ):
     invite = db.get(Invitation, invitation_id)
     if not invite or invite.user_id != user.id:
@@ -162,7 +172,7 @@ def leaderboard(
     scope: str = "global",
     period: str = "week",
     user: User = Depends(current_user),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ):
     if scope not in ("global", "friends") or period not in (
         "day",
@@ -234,19 +244,12 @@ def leaderboard(
     return {"entries": top, "own": own}
 
 
-@router.post("/profile/avatar")
-async def avatar(
-    file: UploadFile = File(...),
-    user: User = Depends(current_user),
-    db: Session = Depends(get_db),
-):
-    rate_limit(db, f"avatar:{user.id}", 10, 3600)
-    user_id = user.id
-    db.close()
-    data = await file.read(3 * 1024 * 1024 + 1)
-    await file.close()
-    if len(data) > 3 * 1024 * 1024:
-        raise HTTPException(413, "file_too_large")
+def avatar_limit(user_id):
+    with SessionLocal() as db:
+        rate_limit(db, f"avatar:{user_id}", 10, 3600)
+
+
+def encode_avatar(data):
     try:
         Image.MAX_IMAGE_PIXELS = 16000000
         image = Image.open(io.BytesIO(data))
@@ -254,17 +257,32 @@ async def avatar(
             raise ValueError()
         image = image.convert("RGB")
         image.thumbnail((256, 256))
-        filename = uid() + ".jpg"
         output = io.BytesIO()
         image.save(output, "JPEG", quality=88)
     except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
         raise HTTPException(422, "invalid_image")
+    return output.getvalue()
+
+
+def save_avatar_url(user_id, avatar_url):
+    with SessionLocal() as db:
+        user = db.get(User, user_id)
+        if user is None:
+            raise HTTPException(401, "auth_required")
+        user.avatar = avatar_url
+        db.commit()
+        return public_user(user)
+
+
+@router.post("/profile/avatar")
+async def avatar(file: UploadFile = File(...), user: User = Depends(current_user)):
+    await run_db(avatar_limit, user.id)
+    data = await file.read(3 * 1024 * 1024 + 1)
+    await file.close()
+    if len(data) > 3 * 1024 * 1024:
+        raise HTTPException(413, "file_too_large")
+    encoded = await run_db(encode_avatar, data)
     avatar_url = await media_storage.save(
-        "avatars/" + filename, output.getvalue(), "image/jpeg"
+        "avatars/" + uid() + ".jpg", encoded, "image/jpeg"
     )
-    user = db.get(User, user_id)
-    if user is None:
-        raise HTTPException(401, "auth_required")
-    user.avatar = avatar_url
-    db.commit()
-    return public_user(user)
+    return await run_db(save_avatar_url, user.id, avatar_url)

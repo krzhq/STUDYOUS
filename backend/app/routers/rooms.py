@@ -1,6 +1,7 @@
 import secrets
 from datetime import timedelta
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 from ..database import get_db
@@ -23,6 +24,7 @@ from ..services.rooms import (
     reveal,
     advance,
     room_events,
+    room_bundle,
     tick_room,
 )
 from ..services.realtime import hub, publish
@@ -32,15 +34,20 @@ router = APIRouter(prefix="/api/rooms", tags=["rooms"])
 
 def prepare_response(db, room, user_id, notify=True):
     """Materialize JSON and release the transaction before any socket I/O."""
-    result = snapshot(db, room, user_id)
-    events = room_events(db, room) if notify else []
+    if notify:
+        views, events = room_bundle(db, room, [user_id])
+        result = views[user_id]
+    else:
+        result, events = snapshot(db, room, user_id), []
     db.commit()
     db.close()
     return result, events
 
 
 @router.get("")
-def list_rooms(user: User = Depends(current_user), db: Session = Depends(get_db)):
+def list_rooms(
+    user: User = Depends(current_user), db: Session = Depends(get_db, scope="function")
+):
     player_ids = select(Player.room_id).where(Player.user_id == user.id)
     rooms = db.scalars(
         select(Room)
@@ -62,7 +69,11 @@ def list_rooms(user: User = Depends(current_user), db: Session = Depends(get_db)
 
 
 @router.post("", status_code=201)
-def create(data: RoomIn, user: User = Depends(teacher), db: Session = Depends(get_db)):
+def create(
+    data: RoomIn,
+    user: User = Depends(teacher),
+    db: Session = Depends(get_db, scope="function"),
+):
     rate_limit(db, f"room:{user.id}", 10, 3600)
     game = db.get(Game, data.game_id)
     if not game or game.user_id != user.id:
@@ -85,8 +96,11 @@ def create(data: RoomIn, user: User = Depends(teacher), db: Session = Depends(ge
 
 
 @router.post("/join")
-async def join(
-    data: JoinIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+def join(
+    data: JoinIn,
+    background: BackgroundTasks,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db, scope="function"),
 ):
     rate_limit(db, f"join:{user.id}", 20)
     room = db.scalar(select(Room).where(Room.code == data.code).with_for_update())
@@ -124,24 +138,30 @@ async def join(
         invite.status = "accepted"
     db.commit()
     result, events = prepare_response(db, room, user.id)
-    await publish(events)
+    background.add_task(publish, events)
     return result
 
 
 @router.get("/{room_id}")
-async def get_room(
-    room_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)
+def get_room(
+    room_id: str,
+    background: BackgroundTasks,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db, scope="function"),
 ):
     room = member_room(db, room_id, user, lock=True)
     changed = tick_room(db, room)
     result, events = prepare_response(db, room, user.id, notify=changed)
-    await publish(events)
+    background.add_task(publish, events)
     return result
 
 
 @router.post("/{room_id}/next")
-async def next_question(
-    room_id: str, user: User = Depends(teacher), db: Session = Depends(get_db)
+def next_question(
+    room_id: str,
+    background: BackgroundTasks,
+    user: User = Depends(teacher),
+    db: Session = Depends(get_db, scope="function"),
 ):
     room = member_room(db, room_id, user, host=True, lock=True)
     if room.status == "question":
@@ -173,16 +193,17 @@ async def next_question(
             raise HTTPException(409, "round_transition")
         advance(db, room)
     result, events = prepare_response(db, room, user.id)
-    await publish(events)
+    background.add_task(publish, events)
     return result
 
 
 @router.post("/{room_id}/answer")
-async def answer(
+def answer(
     room_id: str,
     data: AnswerIn,
+    background: BackgroundTasks,
     user: User = Depends(current_user),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ):
     room = member_room(db, room_id, user, lock=True)
     if room.mode == "standing":
@@ -201,8 +222,10 @@ async def answer(
     if elapsed >= question["seconds"]:
         reveal(db, room)
         _, events = prepare_response(db, room, user.id)
-        await publish(events)
-        raise HTTPException(409, "question_closed")
+        background.add_task(publish, events)
+        return JSONResponse(
+            {"detail": "question_closed"}, status_code=409, background=background
+        )
     if db.scalar(
         select(Answer.id).where(
             Answer.room_id == room.id,
@@ -239,16 +262,17 @@ async def answer(
         reveal(db, room)
     db.commit()
     result, events = prepare_response(db, room, user.id)
-    await publish(events)
+    background.add_task(publish, events)
     return result
 
 
 @router.post("/{room_id}/messages")
-async def message(
+def message(
     room_id: str,
     data: MessageIn,
+    background: BackgroundTasks,
     user: User = Depends(current_user),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ):
     rate_limit(db, f"chat:{user.id}", 20)
     room = member_room(db, room_id, user, lock=True)
@@ -259,16 +283,17 @@ async def message(
     db.commit()
     events = room_events(db, room)
     db.close()
-    await publish(events)
+    background.add_task(publish, events)
     return {"ok": True}
 
 
 @router.post("/{room_id}/invite")
-async def invite(
+def invite(
     room_id: str,
     data: InviteIn,
+    background: BackgroundTasks,
     user: User = Depends(current_user),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ):
     rate_limit(db, f"invite:{user.id}", 30)
     room = member_room(db, room_id, user, lock=True)
@@ -298,5 +323,5 @@ async def invite(
         existing.sender_id = user.id
     db.commit()
     db.close()
-    await hub.send([data.user_id], {"type": "invitation"})
+    background.add_task(hub.send, [data.user_id], {"type": "invitation"})
     return {"ok": True}

@@ -15,7 +15,7 @@ router = APIRouter(prefix="/api/feedback", tags=["feedback"])
 def create_feedback(
     data: FeedbackIn,
     user: Annotated[User, Depends(current_user)],
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
 ):
     rate_limit(db, f"feedback:{user.id}", 5, 3600)
     feedback = Feedback(

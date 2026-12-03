@@ -12,7 +12,7 @@ root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "backend"))
 
 from app.config import settings
-from app.database import SessionLocal
+from app.database import SessionLocal, run_db
 from app.models import Presentation, User
 from app.services.media import MediaStorage
 from fastapi import HTTPException
@@ -117,13 +117,22 @@ def apply_paths(db, changes):
     return updated
 
 
+def load_changes(storage):
+    with SessionLocal() as db:
+        return plan_changes(db, storage)
+
+
+def persist_changes(changes):
+    with SessionLocal() as db:
+        return apply_paths(db, changes)
+
+
 async def migrate(args):
     if settings.storage_backend != "supabase":
         raise ValueError("Set STORAGE_BACKEND=supabase before migrating")
     storage = MediaStorage()
     files = files_index(args.directory, args.archive)
-    with SessionLocal() as db:
-        changes = plan_changes(db, storage)
+    changes = await run_db(load_changes, storage)
     missing = {change["key"] for change in changes} - files.keys()
     if missing:
         raise ValueError(
@@ -152,8 +161,7 @@ async def migrate(args):
         else:
             data = source.read_bytes()
         await storage.save(key, data, MIMES[Path(key).suffix.lower()], upsert=True)
-    with SessionLocal() as db:
-        updated = apply_paths(db, changes)
+    updated = await run_db(persist_changes, changes)
     print(
         f"Done: {len(files)} objects uploaded; {updated} DB paths updated; concurrent changes skipped: {len(changes) - updated}."
     )

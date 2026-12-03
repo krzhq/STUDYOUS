@@ -11,9 +11,11 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as DatabaseTimeout
 
 from .config import settings
-from .database import SessionLocal
+from .database import SessionLocal, run_db
 from .models import Credential, Player, Room, now
 from .routers import auth, characters, feedback, games, rooms, social, study
 from .schemas import MovementIn
@@ -55,13 +57,15 @@ def tick_room_events(room_id):
 
 async def room_clock():
     while True:
+        room_ids = []
         try:
-            for room_id in active_room_ids():
-                events = tick_room_events(room_id)
+            room_ids = await run_db(active_room_ids)
+            for room_id in room_ids:
+                events = await run_db(tick_room_events, room_id)
                 await publish(events)
         except Exception:
             log.exception("Room clock failed")
-        await asyncio.sleep(0.08)
+        await asyncio.sleep(0.08 if room_ids else 1)
 
 
 @asynccontextmanager
@@ -78,6 +82,19 @@ async def lifespan(app):
 
 
 app = FastAPI(title="Studyous", lifespan=lifespan)
+
+
+@app.exception_handler(DatabaseTimeout)
+@app.exception_handler(OperationalError)
+async def database_unavailable(request: Request, error):
+    log.warning("Database temporarily unavailable: %s", type(error).__name__)
+    return JSONResponse(
+        {"detail": "database_unavailable"},
+        status_code=503,
+        headers={"Retry-After": "2"},
+    )
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.origins,
@@ -128,16 +145,12 @@ def health():
     return {"status": "ok"}
 
 
-@app.websocket("/ws")
-async def websocket(ws: WebSocket):
-    if ws.headers.get("origin") not in settings.origins:
-        await ws.close(code=1008)
-        return
+def consume_socket_ticket(ticket):
     with SessionLocal() as db:
         credential = db.scalar(
             select(Credential)
             .where(
-                Credential.id == digest(ws.query_params.get("ticket", "")),
+                Credential.id == digest(ticket),
                 Credential.kind == "socket",
                 Credential.expires_at > now(),
             )
@@ -147,6 +160,43 @@ async def websocket(ws: WebSocket):
         if credential:
             db.delete(credential)
             db.commit()
+        return user_id
+
+
+def process_movement(user_id, data, connection_key):
+    with SessionLocal() as db:
+        player = db.scalar(
+            select(Player).where(
+                Player.room_id == data.room_id, Player.user_id == user_id
+            )
+        )
+        if not player or not player.alive:
+            return []
+        room = db.scalar(
+            select(Room)
+            .where(Room.id == data.room_id)
+            .with_for_update(skip_locked=True)
+        )
+        if not room:
+            return []
+        events = room_events(db, room) if tick_room(db, room) else []
+        try:
+            controls(db, room, player, data, connection_key)
+        except HTTPException:
+            pass  # A just-resolved round still needs its state broadcast.
+        return events
+
+
+@app.websocket("/ws")
+async def websocket(ws: WebSocket):
+    if ws.headers.get("origin") not in settings.origins:
+        await ws.close(code=1008)
+        return
+    try:
+        user_id = await run_db(consume_socket_ticket, ws.query_params.get("ticket", ""))
+    except (DatabaseTimeout, OperationalError):
+        await ws.close(code=1013)
+        return
     if user_id is None:
         await ws.close(code=1008)
         return
@@ -167,29 +217,13 @@ async def websocket(ws: WebSocket):
                 events = []
                 try:
                     data = MovementIn.model_validate_json(message)
-                    with SessionLocal() as db:
-                        player = db.scalar(
-                            select(Player).where(
-                                Player.room_id == data.room_id,
-                                Player.user_id == user_id,
-                            )
-                        )
-                        if not player or not player.alive:
-                            continue
-                        # Never block the event loop behind an HTTP request's
-                        # transaction. The next key packet supersedes this one.
-                        room = db.scalar(
-                            select(Room)
-                            .where(Room.id == data.room_id)
-                            .with_for_update(skip_locked=True)
-                        )
-                        if not room:
-                            continue
-                        if tick_room(db, room):
-                            events = room_events(db, room)
-                        controls(db, room, player, data, connection_key)
+                    events = await run_db(
+                        process_movement, user_id, data, connection_key
+                    )
                 except (ValidationError, HTTPException):
                     pass  # Stale/forged inputs never change the world or answers.
+                except (DatabaseTimeout, OperationalError):
+                    continue  # Drop this input; keep the socket and login alive.
                 await publish(events)
             else:
                 await ws.close(code=1008)

@@ -1,17 +1,19 @@
 import hashlib
 import secrets
 from datetime import timedelta
+from typing import Annotated
+
 import jwt
 from argon2 import PasswordHasher
-from argon2.exceptions import VerifyMismatchError, InvalidHashError
+from argon2.exceptions import InvalidHashError, VerifyMismatchError
 from fastapi import Depends, HTTPException, Request
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from sqlalchemy import select, delete, case
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import case, delete
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session
+
 from .config import settings
-from .database import get_db
-from .models import User, Credential, RateBucket, now
+from .database import SessionLocal
+from .models import Credential, RateBucket, User, now
 
 hasher = PasswordHasher()
 bearer = HTTPBearer(auto_error=False)
@@ -43,8 +45,7 @@ def access_token(user):
 
 
 def current_user(
-    creds: HTTPAuthorizationCredentials | None = Depends(bearer),
-    db: Session = Depends(get_db),
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ):
     try:
         payload = jwt.decode(
@@ -55,15 +56,17 @@ def current_user(
         )
         if payload["type"] != "access":
             raise ValueError()
-        user = db.get(User, payload["sub"])
-        if user is None:
-            raise ValueError()
-        return user
+        with SessionLocal() as db:
+            user = db.get(User, payload["sub"])
+            if user is None:
+                raise ValueError()
+            db.expunge(user)
+            return user
     except (jwt.PyJWTError, ValueError):
         raise HTTPException(401, "auth_required")
 
 
-def teacher(user: User = Depends(current_user)):
+def teacher(user: Annotated[User, Depends(current_user)]):
     if user.role != "teacher":
         raise HTTPException(403, "teacher_required")
     return user

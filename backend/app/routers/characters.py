@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from ..database import get_db
@@ -22,10 +22,11 @@ def own_character(user: User = Depends(current_user)):
 
 
 @router.put("/me")
-async def save_character(
+def save_character(
     data: CharacterUpdate,
+    background: BackgroundTasks,
     user: User = Depends(current_user),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ):
     rate_limit(db, f"character:{user.id}", 20)
     user = db.scalar(
@@ -34,6 +35,8 @@ async def save_character(
         .with_for_update()
         .execution_options(populate_existing=True)
     )
+    if user is None:
+        raise HTTPException(401, "auth_required")
     if data.character_revision != user.character_revision:
         raise HTTPException(409, "character_conflict")
     user.character = data.character.model_dump()
@@ -56,6 +59,6 @@ async def save_character(
         "character_revision": user.character_revision,
     }
     db.close()
-    await hub.send(recipients, event)
-    await broadcast_presence(user_id)
+    background.add_task(hub.send, recipients, event)
+    background.add_task(broadcast_presence, user_id)
     return result

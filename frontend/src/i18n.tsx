@@ -848,6 +848,11 @@ const rows: Record<string, [string, string, string]> = {
     "Choose a JPG, PNG, or WebP image up to 3 MB.",
     "3 МБ дейінгі JPG, PNG немесе WebP таңдаңыз.",
   ],
+  database_unavailable: [
+    "База данных временно недоступна. Повторите через несколько секунд.",
+    "Database temporarily unavailable. Try again in a few seconds.",
+    "Дерекқор уақытша қолжетімсіз. Бірнеше секундтан кейін қайталаңыз.",
+  ],
   storage_not_configured: [
     "Хранилище файлов ещё не настроено.",
     "File storage is not configured yet.",

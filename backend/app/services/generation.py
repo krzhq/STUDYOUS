@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from pypdf import PdfReader
 
 from ..config import settings
+from ..database import SessionLocal, run_db
 from ..schemas import Question
 from .ai_budget import PRICES, request_budget, reserve, settle, token_cost
 
@@ -88,7 +89,17 @@ def extract(data: bytes, extension: str):
         raise HTTPException(422, "invalid_document")
 
 
-async def generate(content, count, language, mode="quiz", seconds=30, *, db, user_id):
+def reserve_generation(user_id, content, signature, maximum):
+    with SessionLocal() as db:
+        return reserve(db, user_id, content, signature, maximum)
+
+
+def settle_generation(reservation, charged, usage, validated):
+    with SessionLocal() as db:
+        settle(db, reservation, charged, usage, validated)
+
+
+async def generate(content, count, language, mode="quiz", seconds=30, *, user_id):
     if not settings.ai_api_key:
         raise HTTPException(503, "ai_not_configured")
     schema = GeneratedGame.model_json_schema()
@@ -117,8 +128,8 @@ async def generate(content, count, language, mode="quiz", seconds=30, *, db, use
         "service_tier": "default",
     }
     maximum = await asyncio.to_thread(request_budget, payload)
-    reservation, cached = reserve(
-        db,
+    reservation, cached = await run_db(
+        reserve_generation,
         user_id,
         content,
         {
@@ -130,7 +141,6 @@ async def generate(content, count, language, mode="quiz", seconds=30, *, db, use
         },
         maximum,
     )
-    db.close()  # Reservation is committed; never hold checkout during AI I/O.
     if cached:
         result = GeneratedGame.model_validate(cached)
         for question in result.questions:
@@ -189,7 +199,4 @@ async def generate(content, count, language, mode="quiz", seconds=30, *, db, use
     finally:
         # Validation failures are billed too. Unknown timeouts retain the full
         # reservation, so retries/restarts cannot silently exceed the file cap.
-        try:
-            settle(db, reservation, charged, usage, validated)
-        finally:
-            db.close()
+        await run_db(settle_generation, reservation, charged, usage, validated)

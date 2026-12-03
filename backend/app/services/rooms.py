@@ -1,11 +1,14 @@
+import logging
 import math
 from datetime import datetime
 
 from fastapi import HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as DatabaseTimeout
 
-from ..database import SessionLocal
+from ..database import SessionLocal, run_db
 from ..models import Answer, Game, GameResult, Message, Player, Room, User, now
 from ..security import public_user
 from . import standing
@@ -75,7 +78,9 @@ def position(room, player, count, choice=None):
     }
 
 
-def snapshot(db, room, user_id):
+def snapshots(db, room, user_ids):
+    """Read common room state once, then personalize without further SQL."""
+    user_ids = set(user_ids)
     rows = db.execute(
         select(Player, User)
         .join(User, Player.user_id == User.id)
@@ -89,7 +94,6 @@ def snapshot(db, room, user_id):
         )
     ).all()
     by_answer = {a.user_id: a for a in answers}
-    own = by_answer.get(user_id)
     question = None
     if room.question_index >= 0:
         source = room.questions[room.question_index]
@@ -152,12 +156,11 @@ def snapshot(db, room, user_id):
                 "spawn_position": position(room, p, len(players)),
             }
         )
-    return {
+    common = {
         "id": room.id,
         "code": room.code,
         "host_id": room.host_id,
         "host": public_user(db.get(User, room.host_id)),
-        "title": db.get(Game, room.game_id).title if user_id == room.host_id else "",
         "mode": room.mode,
         "revision": room.revision,
         "status": room.status,
@@ -177,13 +180,6 @@ def snapshot(db, room, user_id):
         "eligible_count": sum(
             p.alive or p.eliminated_round == room.question_index for p in players
         ),
-        "own_answer": next(
-            (p.motion.get("choice") for p in players if p.user_id == user_id), None
-        )
-        if room.mode == "standing" and room.status == "question"
-        else own.choice
-        if own
-        else None,
         "players": roster,
         "winners": [p.user_id for p in players if ranks[p.user_id] == 1]
         if room.status == "finished"
@@ -198,6 +194,24 @@ def snapshot(db, room, user_id):
             for m, u in reversed(messages)
         ],
     }
+    title = db.get(Game, room.game_id).title if room.host_id in user_ids else ""
+    choices = (
+        {p.user_id: p.motion.get("choice") for p in players}
+        if room.mode == "standing" and room.status == "question"
+        else {uid: answer.choice for uid, answer in by_answer.items()}
+    )
+    return {
+        uid: {
+            **common,
+            "title": title if uid == room.host_id else "",
+            "own_answer": choices.get(uid),
+        }
+        for uid in user_ids
+    }
+
+
+def snapshot(db, room, user_id):
+    return snapshots(db, room, [user_id])[user_id]
 
 
 def finish_room(db, room):
@@ -413,19 +427,22 @@ def motion_events(db, room):
     ]
 
 
-def room_events(db, room):
+def room_bundle(db, room, extra_ids=()):
     ids = [
         room.host_id,
         *db.scalars(select(Player.user_id).where(Player.room_id == room.id)).all(),
     ]
-    return [
-        ([user_id], {"type": "room", "room": snapshot(db, room, user_id)})
-        for user_id in set(ids)
-        if hub.connections.get(user_id)
-    ]
+    recipients = {uid for uid in ids if hub.connections.get(uid)}
+    audience = recipients | set(extra_ids)
+    views = snapshots(db, room, audience) if audience else {}
+    return views, [([uid], {"type": "room", "room": views[uid]}) for uid in recipients]
 
 
-async def broadcast_presence(user_id):
+def room_events(db, room):
+    return room_bundle(db, room)[1]
+
+
+def presence_events(user_id):
     events = []
     with SessionLocal() as db:
         room_ids = select(Player.room_id).where(Player.user_id == user_id)
@@ -436,4 +453,15 @@ async def broadcast_presence(user_id):
             )
         ):
             events.extend(room_events(db, room))
+    return events
+
+
+async def broadcast_presence(user_id):
+    try:
+        events = await run_db(presence_events, user_id)
+    except (DatabaseTimeout, OperationalError):
+        logging.getLogger("studyous.database").warning(
+            "Presence refresh postponed: database unavailable"
+        )
+        return
     await publish(events)

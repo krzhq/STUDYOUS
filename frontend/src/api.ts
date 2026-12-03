@@ -42,8 +42,12 @@ export async function refresh() {
       credentials: "include",
     }).then(async (r) => {
       if (!r.ok) {
-        token = "";
-        return null;
+        if (r.status === 401) {
+          token = "";
+          return null;
+        }
+        // A temporary backend/DB outage is not an invalid refresh credential.
+        throw new ApiError("connection_error", r.status);
       }
       const data = await r.json();
       token = data.access_token;

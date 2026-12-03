@@ -1,14 +1,16 @@
 import asyncio
 from pathlib import Path
 from typing import Literal
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from ..database import get_db
-from ..models import User, Game, Presentation, uid
-from ..schemas import GameIn
-from ..security import teacher, rate_limit
+
 from ..config import settings
+from ..database import SessionLocal, get_db, run_db
+from ..models import Game, Presentation, User, uid
+from ..schemas import GameIn
+from ..security import rate_limit, teacher
 from ..services.generation import extract, generate
 from ..services.media import media_storage
 
@@ -26,7 +28,9 @@ def serialize(game):
 
 
 @router.get("")
-def games(user: User = Depends(teacher), db: Session = Depends(get_db)):
+def games(
+    user: User = Depends(teacher), db: Session = Depends(get_db, scope="function")
+):
     return [
         serialize(g)
         for g in db.scalars(
@@ -36,7 +40,11 @@ def games(user: User = Depends(teacher), db: Session = Depends(get_db)):
 
 
 @router.post("", status_code=201)
-def create(data: GameIn, user: User = Depends(teacher), db: Session = Depends(get_db)):
+def create(
+    data: GameIn,
+    user: User = Depends(teacher),
+    db: Session = Depends(get_db, scope="function"),
+):
     game = Game(
         user_id=user.id,
         title=data.title.strip(),
@@ -53,7 +61,7 @@ def edit(
     game_id: str,
     data: GameIn,
     user: User = Depends(teacher),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ):
     game = db.get(Game, game_id)
     if not game or game.user_id != user.id:
@@ -65,6 +73,36 @@ def edit(
     return serialize(game)
 
 
+def generation_limit(user_id):
+    with SessionLocal() as db:
+        rate_limit(db, f"generate:{user_id}", 10, 3600)
+
+
+def save_generated_game(
+    user_id, presentation_id, filename, path, content, result, mode
+):
+    with SessionLocal() as db:
+        presentation = Presentation(
+            id=presentation_id,
+            user_id=user_id,
+            name=Path(filename).name[:200],
+            path=path,
+            content=content,
+        )
+        db.add(presentation)
+        db.flush()
+        game = Game(
+            user_id=user_id,
+            presentation_id=presentation.id,
+            title=result.title,
+            mode=mode,
+            questions=[q.model_dump() for q in result.questions],
+        )
+        db.add(game)
+        db.commit()
+        return serialize(game)
+
+
 @router.post("/generate", status_code=201)
 async def generate_game(
     file: UploadFile = File(...),
@@ -73,11 +111,9 @@ async def generate_game(
     mode: Literal["quiz", "spike", "standing"] = Form("quiz"),
     seconds: int = Form(30, ge=5, le=120),
     user: User = Depends(teacher),
-    db: Session = Depends(get_db),
 ):
-    rate_limit(db, f"generate:{user.id}", 10, 3600)
     user_id = user.id
-    db.close()
+    await run_db(generation_limit, user_id)
     if not settings.ai_api_key:
         raise HTTPException(503, "ai_not_configured")
     media_storage.ensure_configured()
@@ -95,11 +131,9 @@ async def generate_game(
         {"ru": "Russian", "en": "English", "kz": "Kazakh"}[language],
         mode,
         seconds,
-        db=db,
         user_id=user_id,
     )
     presentation_id = uid()
-    db.close()
     mime = {
         ".pdf": "application/pdf",
         ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -109,22 +143,13 @@ async def generate_game(
     path = await media_storage.save(
         "presentations/" + presentation_id + extension, data, mime
     )
-    presentation = Presentation(
-        id=presentation_id,
-        user_id=user_id,
-        name=Path(file.filename).name[:200],
-        path=str(path),
-        content=content,
+    return await run_db(
+        save_generated_game,
+        user_id,
+        presentation_id,
+        file.filename or "document",
+        path,
+        content,
+        result,
+        mode,
     )
-    db.add(presentation)
-    db.flush()
-    game = Game(
-        user_id=user_id,
-        presentation_id=presentation.id,
-        title=result.title,
-        mode=mode,
-        questions=[q.model_dump() for q in result.questions],
-    )
-    db.add(game)
-    db.commit()
-    return serialize(game)

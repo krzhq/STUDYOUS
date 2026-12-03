@@ -29,6 +29,9 @@ os.environ["COOKIE_SECURE"] = "false"
 os.environ["ALLOWED_ORIGINS"] = "http://localhost:8000,http://127.0.0.1:8000"
 os.environ["JWT_SECRET"] = "studyous-isolated-tests-only-secret-32-plus"
 os.environ["AI_API_KEY"] = ""
+os.environ["SUPABASE_URL"] = ""
+os.environ["SUPABASE_SECRET_KEY"] = ""
+os.environ["SUPABASE_SERVICE_ROLE_KEY"] = ""
 os.environ["PYTHONPATH"] = str(ROOT / "backend")
 sys.path.insert(0, str(ROOT / "backend"))
 subprocess.run(
@@ -36,6 +39,7 @@ subprocess.run(
     cwd=ROOT,
     check=True,
     capture_output=True,
+    env=os.environ.copy(),
 )
 from fastapi.testclient import TestClient
 from app.main import app
@@ -73,6 +77,204 @@ def receive_room(ws, status):
         if event.get("type") == "room" and event["room"]["status"] == status:
             return event["room"]
     raise AssertionError("Expected room phase was not received")
+
+
+@pytest.fixture
+def tiny_pool():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    test_engine = create_engine(
+        engine.url,
+        pool_size=1,
+        max_overflow=0,
+        pool_timeout=0.25,
+        connect_args={"prepare_threshold": None},
+    )
+    factory = sessionmaker(test_engine, expire_on_commit=False)
+    try:
+        yield test_engine, factory
+    finally:
+        test_engine.dispose()
+
+
+def bind_test_sessions(monkeypatch, module, factory):
+    """Keep the existing background test server on its own independent pool."""
+    import threading
+
+    owner = threading.get_ident()
+    original = module.SessionLocal
+    monkeypatch.setattr(
+        module,
+        "SessionLocal",
+        lambda: factory() if threading.get_ident() == owner else original(),
+    )
+
+
+def test_pool_configuration_and_http_dependency_cleanup(client, monkeypatch, tiny_pool):
+    from app import database
+
+    assert engine.pool.size() == 10
+    assert engine.pool._max_overflow == 20
+    assert engine.pool.timeout() == 15
+    assert engine.pool._recycle == 300
+    with engine.connect() as connection:
+        assert connection.connection.driver_connection.prepare_threshold is None
+    user, headers = register(client)
+    pool, factory = tiny_pool
+    monkeypatch.setattr(database, "SessionLocal", factory)
+    dependency = database.get_db()
+    db = next(dependency)
+    db.execute(select(1))
+    assert pool.pool.checkedout() == 1
+    with pytest.raises(RuntimeError, match="cancelled request"):
+        dependency.throw(RuntimeError("cancelled request"))
+    assert pool.pool.checkedout() == 0
+    # Both normal and exception HTTP responses must return their checkout.
+    for _ in range(4):
+        assert client.get("/api/auth/me", headers=headers).status_code == 200
+        assert client.get("/api/rooms/not-a-room", headers=headers).status_code == 404
+        assert pool.pool.checkedout() == 0
+
+
+@pytest.mark.parametrize("source", ["presence", "clock"])
+def test_slow_room_broadcast_releases_connection_before_network(
+    client, monkeypatch, tiny_pool, source
+):
+    import asyncio
+    import threading
+    from collections import defaultdict
+    from app import main
+    from app.services import rooms as room_service, realtime
+
+    host, headers = register(client, "teacher")
+    game = create_game(client, headers)
+    rid = client.post(
+        "/api/rooms", headers=headers, json={"game_id": game["id"]}
+    ).json()["id"]
+    pool, factory = tiny_pool
+    owner = threading.get_ident()
+    bind_test_sessions(monkeypatch, main, factory)
+    bind_test_sessions(monkeypatch, room_service, factory)
+    monkeypatch.setattr(
+        realtime.hub, "connections", defaultdict(set, {host["id"]: {object()}})
+    )
+    if source == "clock":
+        monkeypatch.setattr(
+            main,
+            "active_room_ids",
+            lambda: [rid] if threading.get_ident() == owner else [],
+        )
+        monkeypatch.setattr(main, "tick_room", lambda db, room: True)
+
+    async def scenario():
+        sending = asyncio.Event()
+        blocked = asyncio.Event()
+
+        async def slow_send(user_ids, payload):
+            if threading.get_ident() != owner:
+                return
+            assert pool.pool.checkedout() == 0
+            sending.set()
+            await blocked.wait()
+
+        monkeypatch.setattr(realtime.hub, "send", slow_send)
+        task = asyncio.create_task(
+            room_service.broadcast_presence(host["id"])
+            if source == "presence"
+            else main.room_clock()
+        )
+        try:
+            await asyncio.wait_for(sending.wait(), 3)
+            # While the socket is stalled, the only connection and row lock
+            # must be available for another transaction.
+            with factory() as db:
+                assert (
+                    db.scalar(
+                        select(Room.id)
+                        .where(Room.id == rid)
+                        .with_for_update(nowait=True)
+                    )
+                    == rid
+                )
+            assert pool.pool.checkedout() == 0
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        assert pool.pool.checkedout() == 0
+
+    asyncio.run(scenario())
+
+
+def test_multiple_idle_websockets_and_http_share_one_connection(
+    client, monkeypatch, tiny_pool
+):
+    import asyncio
+    from collections import defaultdict
+    from app import main, database
+    from app.services import rooms as room_service, realtime
+    from app.security import issue_credential
+
+    host, headers = register(client, "teacher")
+    game = create_game(client, headers)
+    client.post("/api/rooms", headers=headers, json={"game_id": game["id"]})
+    pool, factory = tiny_pool
+    tickets = []
+    for _ in range(4):
+        with factory() as db:
+            tickets.append(issue_credential(db, host["id"], "socket"))
+            db.commit()
+    bind_test_sessions(monkeypatch, main, factory)
+    bind_test_sessions(monkeypatch, room_service, factory)
+    monkeypatch.setattr(database, "SessionLocal", factory)
+    monkeypatch.setattr(realtime.hub, "connections", defaultdict(set))
+
+    async def scenario():
+        class Socket:
+            def __init__(self, ticket):
+                self.headers = {"origin": "http://localhost:8000"}
+                self.query_params = {"ticket": ticket}
+                self.idle = asyncio.Event()
+                self.pong = asyncio.Event()
+                self.messages = asyncio.Queue()
+
+            async def accept(self):
+                assert pool.pool.checkedout() == 0
+
+            async def close(self, code):
+                assert pool.pool.checkedout() == 0
+
+            async def send_json(self, payload):
+                assert pool.pool.checkedout() == 0
+                if payload.get("type") == "pong":
+                    self.pong.set()
+
+            async def receive_text(self):
+                self.idle.set()
+                return await self.messages.get()
+
+        sockets = [Socket(ticket) for ticket in tickets]
+        tasks = [asyncio.create_task(main.websocket(socket)) for socket in sockets]
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(*(socket.idle.wait() for socket in sockets)), 3
+            )
+            assert pool.pool.checkedout() == 0
+            for _ in range(3):
+                assert client.get("/api/rooms", headers=headers).status_code == 200
+                assert pool.pool.checkedout() == 0
+            for socket in sockets:
+                socket.messages.put_nowait("ping")
+            await asyncio.wait_for(
+                asyncio.gather(*(socket.pong.wait() for socket in sockets)), 3
+            )
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        assert pool.pool.checkedout() == 0
+
+    asyncio.run(scenario())
 
 
 def register(client, role="student"):
@@ -295,7 +497,9 @@ def test_database_checks_never_implicitly_use_supabase(monkeypatch):
     )
 
 
-def test_avatar_storage_url_is_persisted_only_after_upload(client, monkeypatch):
+def test_avatar_storage_url_is_persisted_only_after_upload(
+    client, monkeypatch, tiny_pool
+):
     import io
     import httpx
     from PIL import Image
@@ -304,8 +508,16 @@ def test_avatar_storage_url_is_persisted_only_after_upload(client, monkeypatch):
     from app.models import User
     from app.routers import social
     from app.services.media import MediaStorage
+    from app import database
 
     user, headers = register(client)
+    pool, factory = tiny_pool
+    monkeypatch.setattr(database, "SessionLocal", factory)
+
+    def upload_response(request):
+        assert pool.pool.checkedout() == 0
+        return httpx.Response(200)
+
     image = io.BytesIO()
     Image.new("RGB", (16, 16)).save(image, "PNG")
     config = settings.model_copy(
@@ -318,7 +530,7 @@ def test_avatar_storage_url_is_persisted_only_after_upload(client, monkeypatch):
     monkeypatch.setattr(
         social,
         "media_storage",
-        MediaStorage(config, httpx.MockTransport(lambda request: httpx.Response(200))),
+        MediaStorage(config, httpx.MockTransport(upload_response)),
     )
     saved = client.post(
         "/api/profile/avatar",
@@ -378,6 +590,128 @@ def test_missing_storage_configuration_blocks_ai_before_generation(client, monke
         response.status_code == 503
         and response.json()["detail"] == "storage_not_configured"
     )
+
+
+@pytest.mark.parametrize("operation", ["join", "character"])
+def test_http_notifications_release_checkout_before_send(
+    client, monkeypatch, tiny_pool, operation
+):
+    import asyncio
+    from app import database
+    from app.services.realtime import hub
+
+    host, headers = register(client, "teacher")
+    game = create_game(client, headers)
+    room = client.post(
+        "/api/rooms", headers=headers, json={"game_id": game["id"]}
+    ).json()
+    student, student_headers = register(client)
+    pool, factory = tiny_pool
+    monkeypatch.setattr(database, "SessionLocal", factory)
+    notifications = []
+
+    async def send(ids, payload):
+        assert pool.pool.checkedout() == 0
+        with factory() as db:
+            assert db.scalar(select(1)) == 1
+        notifications.append(payload)
+        await asyncio.sleep(0.01)
+
+    monkeypatch.setattr(hub, "send", send)
+    if operation == "join":
+        from collections import defaultdict
+
+        monkeypatch.setattr(
+            hub, "connections", defaultdict(set, {host["id"]: {object()}})
+        )
+        response = client.post(
+            "/api/rooms/join", headers=student_headers, json={"code": room["code"]}
+        )
+    else:
+        response = client.put(
+            "/api/characters/me",
+            headers=student_headers,
+            json={
+                "character": student["character"],
+                "character_revision": student["character_revision"],
+            },
+        )
+    assert response.status_code == 200
+    assert notifications and pool.pool.checkedout() == 0
+
+
+def test_ai_generation_returns_checkout_while_waiting_for_provider(
+    client, monkeypatch, tiny_pool
+):
+    import httpx
+    import json
+    from app import database
+    from app.config import settings
+    from app.services import generation
+
+    host, headers = register(client, "teacher")
+    pool, factory = tiny_pool
+    monkeypatch.setattr(database, "SessionLocal", factory)
+    monkeypatch.setattr(settings, "ai_api_key", "test-only-placeholder")
+    monkeypatch.setattr(settings, "ai_base_url", "https://ai.invalid/v1")
+    monkeypatch.setattr(settings, "ai_model", "gpt-4.1-mini")
+    monkeypatch.setattr(generation, "request_budget", lambda payload: 1000)
+    original_client = httpx.AsyncClient
+
+    def response(request):
+        assert pool.pool.checkedout() == 0
+        with factory() as db:
+            assert db.scalar(select(1)) == 1
+        question = {
+            "text": "How many sides has a triangle?",
+            "options": ["3", "4", "5", "6"],
+            "correct": 0,
+            "seconds": 30,
+            "explanation": "Three sides.",
+        }
+        return httpx.Response(
+            200,
+            json={
+                "model": "gpt-4.1-mini",
+                "usage": {"prompt_tokens": 100, "completion_tokens": 100},
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "title": "Pool regression",
+                                    "questions": [question] * 3,
+                                }
+                            )
+                        },
+                    }
+                ],
+            },
+        )
+
+    monkeypatch.setattr(
+        generation.httpx,
+        "AsyncClient",
+        lambda **kwargs: original_client(
+            transport=httpx.MockTransport(response), **kwargs
+        ),
+    )
+    result = client.post(
+        "/api/games/generate",
+        headers=headers,
+        data={"count": 3, "mode": "quiz"},
+        files={
+            "file": (
+                "lesson.txt",
+                b"A triangle has three sides. A square has four equal sides. A right angle measures ninety degrees.",
+                "text/plain",
+            )
+        },
+    )
+    assert result.status_code == 201
+    assert len(result.json()["questions"]) == 3
+    assert pool.pool.checkedout() == 0
 
 
 def test_supabase_connection_uri_uses_existing_psycopg_driver():

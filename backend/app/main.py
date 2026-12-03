@@ -19,11 +19,11 @@ from .routers import auth, characters, feedback, games, rooms, social, study
 from .schemas import MovementIn
 from .security import digest
 from .services.media import media_storage
-from .services.realtime import hub
+from .services.realtime import hub, publish
 from .services.rooms import (
-    broadcast,
-    broadcast_motion,
     broadcast_presence,
+    motion_events,
+    room_events,
     tick_room,
 )
 from .services.standing import controls
@@ -31,27 +31,34 @@ from .services.standing import controls
 log = logging.getLogger("studyous")
 
 
+def active_room_ids():
+    with SessionLocal() as db:
+        return db.scalars(
+            select(Room.id).where(
+                (Room.status == "question")
+                | ((Room.status == "reveal") & (Room.mode != "quiz"))
+            )
+        ).all()
+
+
+def tick_room_events(room_id):
+    with SessionLocal() as db:
+        room = db.scalar(
+            select(Room).where(Room.id == room_id).with_for_update(skip_locked=True)
+        )
+        if room and tick_room(db, room):
+            return room_events(db, room)
+        if room and getattr(room, "motion_changed", False):
+            return motion_events(db, room)
+        return []
+
+
 async def room_clock():
     while True:
         try:
-            with SessionLocal() as db:
-                room_ids = db.scalars(
-                    select(Room.id).where(
-                        (Room.status == "question")
-                        | ((Room.status == "reveal") & (Room.mode != "quiz"))
-                    )
-                ).all()
-            for room_id in room_ids:
-                with SessionLocal() as db:
-                    room = db.scalar(
-                        select(Room)
-                        .where(Room.id == room_id)
-                        .with_for_update(skip_locked=True)
-                    )
-                    if room and tick_room(db, room):
-                        await broadcast(db, room)
-                    elif room and getattr(room, "motion_changed", False):
-                        await broadcast_motion(db, room)
+            for room_id in active_room_ids():
+                events = tick_room_events(room_id)
+                await publish(events)
         except Exception:
             log.exception("Room clock failed")
         await asyncio.sleep(0.08)
@@ -60,12 +67,14 @@ async def room_clock():
 @asynccontextmanager
 async def lifespan(app):
     task = asyncio.create_task(room_clock())
-    yield
-    task.cancel()
     try:
-        await task
-    except asyncio.CancelledError:
-        pass
+        yield
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(title="Studyous", lifespan=lifespan)
@@ -134,12 +143,13 @@ async def websocket(ws: WebSocket):
             )
             .with_for_update()
         )
-        if not credential:
-            await ws.close(code=1008)
-            return
-        user_id = credential.user_id
-        db.delete(credential)
-        db.commit()
+        user_id = credential.user_id if credential else None
+        if credential:
+            db.delete(credential)
+            db.commit()
+    if user_id is None:
+        await ws.close(code=1008)
+        return
     await ws.accept()
     hub.connections[user_id].add(ws)
     connection_key, last_move = secrets.token_hex(8), 0.0
@@ -154,6 +164,7 @@ async def websocket(ws: WebSocket):
                 if time.monotonic() - last_move < 0.035:
                     continue
                 last_move = time.monotonic()
+                events = []
                 try:
                     data = MovementIn.model_validate_json(message)
                     with SessionLocal() as db:
@@ -175,14 +186,15 @@ async def websocket(ws: WebSocket):
                         if not room:
                             continue
                         if tick_room(db, room):
-                            await broadcast(db, room)
+                            events = room_events(db, room)
                         controls(db, room, player, data, connection_key)
                 except (ValidationError, HTTPException):
                     pass  # Stale/forged inputs never change the world or answers.
+                await publish(events)
             else:
                 await ws.close(code=1008)
                 break
-    except (WebSocketDisconnect, asyncio.TimeoutError, RuntimeError):
+    except (WebSocketDisconnect, TimeoutError, RuntimeError):
         pass
     finally:
         hub.connections[user_id].discard(ws)

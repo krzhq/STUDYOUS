@@ -49,6 +49,13 @@ async def save_character(
         user.id,
         *[f.high_id if f.low_id == user.id else f.low_id for f in friends],
     ]
-    await hub.send(recipients, {"type": "character", "user": public_user(user)})
-    await broadcast_presence(user.id)
-    return {"character": user.character, "character_revision": user.character_revision}
+    user_id = user.id
+    event = {"type": "character", "user": public_user(user)}
+    result = {
+        "character": user.character,
+        "character_revision": user.character_revision,
+    }
+    db.close()
+    await hub.send(recipients, event)
+    await broadcast_presence(user_id)
+    return result

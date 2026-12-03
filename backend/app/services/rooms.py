@@ -5,10 +5,11 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 
+from ..database import SessionLocal
 from ..models import Answer, Game, GameResult, Message, Player, Room, User, now
 from ..security import public_user
 from . import standing
-from .realtime import hub
+from .realtime import hub, publish
 from .study import award
 
 ROUND_ANIMATION_SECONDS = 6
@@ -388,43 +389,44 @@ def tick_room(db, room):
     return False
 
 
-async def broadcast_motion(db, room):
+def motion_events(db, room):
     players = db.scalars(select(Player).where(Player.room_id == room.id)).all()
-    await hub.send(
-        [room.host_id, *(p.user_id for p in players)],
-        {
-            "type": "motion",
-            "room_id": room.id,
-            "question_index": room.question_index,
-            "server_now": now().isoformat(),
-            "players": [
-                {
-                    "id": p.user_id,
-                    "position": standing.point(p, position(room, p, len(players))),
-                    "choice": p.motion.get("choice"),
-                    "motion": standing.render_motion(p),
-                }
-                for p in players
-            ],
-        },
-    )
+    return [
+        (
+            [room.host_id, *(p.user_id for p in players)],
+            {
+                "type": "motion",
+                "room_id": room.id,
+                "question_index": room.question_index,
+                "server_now": now().isoformat(),
+                "players": [
+                    {
+                        "id": p.user_id,
+                        "position": standing.point(p, position(room, p, len(players))),
+                        "choice": p.motion.get("choice"),
+                        "motion": standing.render_motion(p),
+                    }
+                    for p in players
+                ],
+            },
+        )
+    ]
 
 
-async def broadcast(db, room):
+def room_events(db, room):
     ids = [
         room.host_id,
         *db.scalars(select(Player.user_id).where(Player.room_id == room.id)).all(),
     ]
-    for user_id in set(ids):
-        if hub.connections.get(user_id):
-            await hub.send(
-                [user_id], {"type": "room", "room": snapshot(db, room, user_id)}
-            )
+    return [
+        ([user_id], {"type": "room", "room": snapshot(db, room, user_id)})
+        for user_id in set(ids)
+        if hub.connections.get(user_id)
+    ]
 
 
 async def broadcast_presence(user_id):
-    from ..database import SessionLocal
-
+    events = []
     with SessionLocal() as db:
         room_ids = select(Player.room_id).where(Player.user_id == user_id)
         for room in db.scalars(
@@ -433,4 +435,5 @@ async def broadcast_presence(user_id):
                 Room.status != "finished",
             )
         ):
-            await broadcast(db, room)
+            events.extend(room_events(db, room))
+    await publish(events)

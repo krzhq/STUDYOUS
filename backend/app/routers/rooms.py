@@ -22,12 +22,21 @@ from ..services.rooms import (
     snapshot,
     reveal,
     advance,
-    broadcast,
+    room_events,
     tick_room,
 )
-from ..services.realtime import hub
+from ..services.realtime import hub, publish
 
 router = APIRouter(prefix="/api/rooms", tags=["rooms"])
+
+
+def prepare_response(db, room, user_id, notify=True):
+    """Materialize JSON and release the transaction before any socket I/O."""
+    result = snapshot(db, room, user_id)
+    events = room_events(db, room) if notify else []
+    db.commit()
+    db.close()
+    return result, events
 
 
 @router.get("")
@@ -114,8 +123,9 @@ async def join(
     ):
         invite.status = "accepted"
     db.commit()
-    await broadcast(db, room)
-    return snapshot(db, room, user.id)
+    result, events = prepare_response(db, room, user.id)
+    await publish(events)
+    return result
 
 
 @router.get("/{room_id}")
@@ -123,10 +133,9 @@ async def get_room(
     room_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)
 ):
     room = member_room(db, room_id, user, lock=True)
-    if tick_room(db, room):
-        await broadcast(db, room)
-    result = snapshot(db, room, user.id)
-    db.commit()  # Release the room lock before asynchronous response teardown.
+    changed = tick_room(db, room)
+    result, events = prepare_response(db, room, user.id, notify=changed)
+    await publish(events)
     return result
 
 
@@ -163,8 +172,9 @@ async def next_question(
         ):
             raise HTTPException(409, "round_transition")
         advance(db, room)
-    await broadcast(db, room)
-    return snapshot(db, room, user.id)
+    result, events = prepare_response(db, room, user.id)
+    await publish(events)
+    return result
 
 
 @router.post("/{room_id}/answer")
@@ -190,7 +200,8 @@ async def answer(
     elapsed = (now() - room.question_started).total_seconds()
     if elapsed >= question["seconds"]:
         reveal(db, room)
-        await broadcast(db, room)
+        _, events = prepare_response(db, room, user.id)
+        await publish(events)
         raise HTTPException(409, "question_closed")
     if db.scalar(
         select(Answer.id).where(
@@ -227,8 +238,9 @@ async def answer(
     if answered >= count and room.mode == "quiz":
         reveal(db, room)
     db.commit()
-    await broadcast(db, room)
-    return snapshot(db, room, user.id)
+    result, events = prepare_response(db, room, user.id)
+    await publish(events)
+    return result
 
 
 @router.post("/{room_id}/messages")
@@ -245,7 +257,9 @@ async def message(
     db.add(Message(room_id=room.id, user_id=user.id, body=data.body.strip()))
     room.revision += 1
     db.commit()
-    await broadcast(db, room)
+    events = room_events(db, room)
+    db.close()
+    await publish(events)
     return {"ok": True}
 
 
@@ -283,5 +297,6 @@ async def invite(
         existing.status = "pending"
         existing.sender_id = user.id
     db.commit()
+    db.close()
     await hub.send([data.user_id], {"type": "invitation"})
     return {"ok": True}

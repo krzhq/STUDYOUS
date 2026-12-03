@@ -130,6 +130,7 @@ async def generate(content, count, language, mode="quiz", seconds=30, *, db, use
         },
         maximum,
     )
+    db.close()  # Reservation is committed; never hold checkout during AI I/O.
     if cached:
         result = GeneratedGame.model_validate(cached)
         for question in result.questions:
@@ -188,4 +189,7 @@ async def generate(content, count, language, mode="quiz", seconds=30, *, db, use
     finally:
         # Validation failures are billed too. Unknown timeouts retain the full
         # reservation, so retries/restarts cannot silently exceed the file cap.
-        settle(db, reservation, charged, usage, validated)
+        try:
+            settle(db, reservation, charged, usage, validated)
+        finally:
+            db.close()

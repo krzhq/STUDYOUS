@@ -84,7 +84,9 @@ async def request_friend(
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "friend_exists")
-    await hub.send([other.id], {"type": "friends"})
+    recipient = other.id
+    db.close()
+    await hub.send([recipient], {"type": "friends"})
     return {"ok": True}
 
 
@@ -99,7 +101,9 @@ async def accept(
         raise HTTPException(404, "not_found")
     f.status = "accepted"
     db.commit()
-    await hub.send([f.low_id, f.high_id], {"type": "friends"})
+    recipients = [f.low_id, f.high_id]
+    db.close()
+    await hub.send(recipients, {"type": "friends"})
     return {"ok": True}
 
 
@@ -115,6 +119,7 @@ async def remove(
     ids = [f.low_id, f.high_id]
     db.delete(f)
     db.commit()
+    db.close()
     await hub.send(ids, {"type": "friends"})
     return {"ok": True}
 
@@ -236,6 +241,8 @@ async def avatar(
     db: Session = Depends(get_db),
 ):
     rate_limit(db, f"avatar:{user.id}", 10, 3600)
+    user_id = user.id
+    db.close()
     data = await file.read(3 * 1024 * 1024 + 1)
     await file.close()
     if len(data) > 3 * 1024 * 1024:
@@ -252,8 +259,12 @@ async def avatar(
         image.save(output, "JPEG", quality=88)
     except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
         raise HTTPException(422, "invalid_image")
-    user.avatar = await media_storage.save(
+    avatar_url = await media_storage.save(
         "avatars/" + filename, output.getvalue(), "image/jpeg"
     )
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(401, "auth_required")
+    user.avatar = avatar_url
     db.commit()
     return public_user(user)

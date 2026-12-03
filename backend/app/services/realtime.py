@@ -10,7 +10,7 @@ class Hub:
         async def one(ws):
             try:
                 await asyncio.wait_for(ws.send_json(payload), 3)
-            except Exception:
+            except Exception:  # noqa: BLE001 -- a failed socket must not stop other recipients
                 for connections in self.connections.values():
                     connections.discard(ws)
 
@@ -24,3 +24,8 @@ class Hub:
 
 
 hub = Hub()
+
+
+async def publish(events):
+    """Send plain payloads after the caller has released every DB connection."""
+    await asyncio.gather(*(hub.send(user_ids, payload) for user_ids, payload in events))

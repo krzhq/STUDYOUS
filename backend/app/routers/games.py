@@ -76,6 +76,8 @@ async def generate_game(
     db: Session = Depends(get_db),
 ):
     rate_limit(db, f"generate:{user.id}", 10, 3600)
+    user_id = user.id
+    db.close()
     if not settings.ai_api_key:
         raise HTTPException(503, "ai_not_configured")
     media_storage.ensure_configured()
@@ -94,9 +96,10 @@ async def generate_game(
         mode,
         seconds,
         db=db,
-        user_id=user.id,
+        user_id=user_id,
     )
     presentation_id = uid()
+    db.close()
     mime = {
         ".pdf": "application/pdf",
         ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -108,7 +111,7 @@ async def generate_game(
     )
     presentation = Presentation(
         id=presentation_id,
-        user_id=user.id,
+        user_id=user_id,
         name=Path(file.filename).name[:200],
         path=str(path),
         content=content,
@@ -116,7 +119,7 @@ async def generate_game(
     db.add(presentation)
     db.flush()
     game = Game(
-        user_id=user.id,
+        user_id=user_id,
         presentation_id=presentation.id,
         title=result.title,
         mode=mode,

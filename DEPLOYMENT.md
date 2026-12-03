@@ -22,6 +22,8 @@ python -m alembic -c backend/alembic.ini upgrade head && python -m uvicorn app.m
 
 `COOKIE_SECURE=true`, `COOKIE_SAMESITE=none`, `STORAGE_BACKEND=supabase`, `SERVE_FRONTEND=false` уже заданы. Не увеличивайте число worker: игровой hub живёт в одном процессе. CORS и WebSocket проверяют точный `FRONTEND_URL`; дополнительные доверенные frontend-домены перечисляются в `ALLOWED_ORIGINS`. Wildcard `*.vercel.app` не разрешается. `/api/health` должен вернуть `{"status":"ok"}`.
 
+Пул PostgreSQL на один процесс: `pool_size=10`, `max_overflow=20`, `pool_timeout=15`, `pool_recycle=300`, `pool_pre_ping=True`. У psycopg отключены server-side prepared statements (`prepare_threshold=None`), поэтому поддерживается и Transaction Pooler на порту 6543. Сессии закрываются перед WebSocket-рассылками, ожиданием AI и Storage. HTTP-зависимость закрывает сессию в `finally`, в том числе при ошибках; WebSocket и игровой цикл открывают короткие сессии только для работы с БД.
+
 ## 3. Vercel
 
 Root Directory — **`frontend`**, Framework — **Other**. Конфиг находится в `frontend/vercel.json`. В этой папке выполняются `rm -rf node_modules package-lock.json && npm install --no-workspaces --include=optional`, затем `npm run build`; публикуется `dist`. Python-функций нет. После изменения команды сделайте Redeploy без использования старого Build Cache.

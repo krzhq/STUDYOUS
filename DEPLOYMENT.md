@@ -24,7 +24,7 @@ python -m alembic -c backend/alembic.ini upgrade head && python -m uvicorn app.m
 
 ## 3. Vercel
 
-Root Directory — корень репозитория, Framework — **Other**. `vercel.json` устанавливает `npm ci`, запускает `npm run build` и публикует `frontend/dist`. Python-функций больше нет.
+Root Directory — корень репозитория, Framework — **Other**. При установке на Vercel удаляются оба Windows lock-файла и выполняется `npm install --include=optional`, чтобы Rollup получил нативный пакет для Linux. Затем запускается `npm run build` и публикуется `frontend/dist`. Python-функций нет. После изменения команды сделайте Redeploy без использования старого Build Cache.
 
 В Vercel задайте только публичную переменную **`VITE_API_URL=https://ВАШ-СЕРВИС.onrender.com`**, затем пересоберите frontend. Backend получает `/api/...`, WebSocket автоматически использует `wss://ВАШ-СЕРВИС.onrender.com/ws`. Каталог персонажей тоже загружается с Render. Аватары открываются по ссылкам Storage; старые `/media` перенаправляются backend.
 

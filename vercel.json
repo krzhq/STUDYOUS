@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "version": 2,
   "framework": null,
-  "installCommand": "npm ci",
+  "installCommand": "rm -f package-lock.json frontend/package-lock.json && npm install --include=optional",
   "buildCommand": "npm run build",
   "outputDirectory": "frontend/dist",
   "rewrites": [

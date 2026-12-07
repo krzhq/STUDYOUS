@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models import (
-    Answer,
     Friendship,
     Game,
     Invitation,
@@ -19,36 +18,27 @@ from ..models import (
     now,
 )
 from ..schemas import AnswerIn, InviteIn, JoinIn, MessageIn, RoomIn
-from ..security import current_user, rate_limit, teacher
-from ..services.realtime import hub, publish, wake_clock
+from ..security import rate_limit, room_user, teacher
+from ..services.matches import matches, plain
+from ..services.realtime import hub, publish
 from ..services.rooms import (
-    advance,
     member_room,
-    reveal,
-    room_bundle,
-    room_events,
-    snapshot,
-    tick_room,
 )
 
 router = APIRouter(prefix="/api/rooms", tags=["rooms"])
 
 
 def prepare_response(db, room, user_id, notify=True):
-    """Materialize JSON and release the transaction before any socket I/O."""
-    if notify:
-        views, events = room_bundle(db, room, [user_id])
-        result = views[user_id]
-    else:
-        result, events = snapshot(db, room, user_id), []
+    state = matches.mount(db, room)
     db.commit()
     db.close()
-    return result, events
+    with matches.lock:
+        return state.views([user_id])[user_id], matches.events(state) if notify else []
 
 
 @router.get("")
 def list_rooms(
-    user: User = Depends(current_user), db: Session = Depends(get_db, scope="function")
+    user: User = Depends(room_user), db: Session = Depends(get_db, scope="function")
 ):
     player_ids = select(Player.room_id).where(Player.user_id == user.id)
     rooms = db.scalars(
@@ -94,66 +84,82 @@ def create(
     )
     db.add(room)
     db.commit()
-    return snapshot(db, room, user.id)
+    return prepare_response(db, room, user.id, notify=False)[0]
 
 
 @router.post("/join")
 def join(
     data: JoinIn,
     background: BackgroundTasks,
-    user: User = Depends(current_user),
+    user: User = Depends(room_user),
     db: Session = Depends(get_db, scope="function"),
 ):
-    rate_limit(db, f"join:{user.id}", 20)
-    room = db.scalar(select(Room).where(Room.code == data.code).with_for_update())
-    if not room or room.created_at < now() - timedelta(days=2):
-        raise HTTPException(404, "room_not_found")
-    existing = db.scalar(
-        select(Player).where(Player.room_id == room.id, Player.user_id == user.id)
-    )
-    if room.host_id != user.id and not existing:
-        if user.role != "student":
-            raise HTTPException(403, "student_required")
-        if room.status != "lobby":
-            raise HTTPException(409, "game_started")
-        count = db.scalar(
-            select(func.count()).select_from(Player).where(Player.room_id == room.id)
-        )
-        if db.scalar(
-            select(func.count()).select_from(Player).where(Player.room_id == room.id)
-        ) >= (100 if room.mode == "quiz" else 24):
-            raise HTTPException(409, "room_full")
-        db.add(
-            Player(
-                room_id=room.id,
-                user_id=user.id,
-                slot=count,
-                health_units=len(room.questions),
+    with matches.admission(data.code):
+        with matches.lock:
+            live = next(
+                (s for s in matches.rooms.values() if s.room.code == data.code), None
             )
+            if live and live.room.status != "lobby":
+                matches.member(live.room.id, user.id)
+                result, events = live.views([user.id])[user.id], matches.events(live)
+                background.add_task(publish, events)
+                return result
+        rate_limit(db, f"join:{user.id}", 20)
+        room = db.scalar(select(Room).where(Room.code == data.code).with_for_update())
+        if not room or room.created_at < now() - timedelta(days=2):
+            raise HTTPException(404, "room_not_found")
+        existing = db.scalar(
+            select(Player).where(Player.room_id == room.id, Player.user_id == user.id)
         )
-        room.revision += 1
-    for invite in db.scalars(
-        select(Invitation).where(
-            Invitation.room_id == room.id, Invitation.user_id == user.id
-        )
-    ):
-        invite.status = "accepted"
-    db.commit()
-    result, events = prepare_response(db, room, user.id)
-    background.add_task(publish, events)
-    return result
+        if room.host_id != user.id and not existing:
+            if user.role != "student":
+                raise HTTPException(403, "student_required")
+            if room.status != "lobby":
+                raise HTTPException(409, "game_started")
+            count = db.scalar(
+                select(func.count())
+                .select_from(Player)
+                .where(Player.room_id == room.id)
+            )
+            if db.scalar(
+                select(func.count())
+                .select_from(Player)
+                .where(Player.room_id == room.id)
+            ) >= (100 if room.mode == "quiz" else 24):
+                raise HTTPException(409, "room_full")
+            db.add(
+                Player(
+                    room_id=room.id,
+                    user_id=user.id,
+                    slot=count,
+                    health_units=len(room.questions),
+                )
+            )
+            room.revision += 1
+        for invite in db.scalars(
+            select(Invitation).where(
+                Invitation.room_id == room.id, Invitation.user_id == user.id
+            )
+        ):
+            invite.status = "accepted"
+        db.commit()
+        result, events = prepare_response(db, room, user.id)
+        background.add_task(publish, events)
+        return result
 
 
 @router.get("/{room_id}")
 def get_room(
     room_id: str,
     background: BackgroundTasks,
-    user: User = Depends(current_user),
+    user: User = Depends(room_user),
     db: Session = Depends(get_db, scope="function"),
 ):
-    room = member_room(db, room_id, user, lock=True)
-    changed = tick_room(db, room)
-    result, events = prepare_response(db, room, user.id, notify=changed)
+    result = matches.view(room_id, user.id)
+    if result is not None:
+        return result
+    room = member_room(db, room_id, user)
+    result, events = prepare_response(db, room, user.id)
     background.add_task(publish, events)
     return result
 
@@ -165,37 +171,13 @@ def next_question(
     user: User = Depends(teacher),
     db: Session = Depends(get_db, scope="function"),
 ):
-    room = member_room(db, room_id, user, host=True, lock=True)
-    if room.status == "question":
-        if (
-            room.mode != "quiz"
-            and (now() - room.question_started).total_seconds()
-            < room.questions[room.question_index]["seconds"]
-        ):
-            raise HTTPException(409, "round_in_progress")
-        reveal(db, room)
-    elif room.status in ("lobby", "reveal"):
-        if not db.scalar(select(Player.id).where(Player.room_id == room.id)):
-            raise HTTPException(409, "no_players")
-        if room.mode != "quiz" and room.status == "lobby":
-            if (
-                db.scalar(
-                    select(func.count())
-                    .select_from(Player)
-                    .where(Player.room_id == room.id)
-                )
-                < 2
-            ):
-                raise HTTPException(409, "need_two_players")
-        if (
-            room.mode != "quiz"
-            and room.status == "reveal"
-            and (now() - room.resolved_at).total_seconds() < 4
-        ):
-            raise HTTPException(409, "round_transition")
-        advance(db, room)
-    result, events = prepare_response(db, room, user.id)
-    background.add_task(wake_clock)
+    with matches.lock:
+        loaded = matches.member(room_id, user.id, host=True) is not None
+    if not loaded:
+        room = member_room(db, room_id, user, host=True)
+        matches.mount(db, room)
+    db.close()
+    result, events = matches.next(room_id, user.id)
     background.add_task(publish, events)
     return result
 
@@ -205,67 +187,21 @@ def answer(
     room_id: str,
     data: AnswerIn,
     background: BackgroundTasks,
-    user: User = Depends(current_user),
+    user: User = Depends(room_user),
     db: Session = Depends(get_db, scope="function"),
 ):
-    room = member_room(db, room_id, user, lock=True)
-    if room.mode == "standing":
-        raise HTTPException(409, "standing_movement_required")
-    player = db.scalar(
-        select(Player).where(Player.room_id == room.id, Player.user_id == user.id)
-    )
-    if not player:
-        raise HTTPException(403, "student_required")
-    if not player.alive:
-        raise HTTPException(403, "player_eliminated")
-    if room.status != "question" or room.question_index != data.question_index:
-        raise HTTPException(409, "question_closed")
-    question = room.questions[room.question_index]
-    elapsed = (now() - room.question_started).total_seconds()
-    if elapsed >= question["seconds"]:
-        reveal(db, room)
-        _, events = prepare_response(db, room, user.id)
-        background.add_task(publish, events)
+    with matches.lock:
+        loaded = matches.member(room_id, user.id) is not None
+    if not loaded:
+        room = member_room(db, room_id, user)
+        matches.mount(db, room)
+    db.close()
+    result, events = matches.answer(room_id, user.id, data)
+    background.add_task(publish, events)
+    if result is None:
         return JSONResponse(
             {"detail": "question_closed"}, status_code=409, background=background
         )
-    if db.scalar(
-        select(Answer.id).where(
-            Answer.room_id == room.id,
-            Answer.user_id == user.id,
-            Answer.question_index == room.question_index,
-        )
-    ):
-        raise HTTPException(409, "already_answered")
-    points = (
-        round(500 + 500 * max(0, 1 - elapsed / question["seconds"]))
-        if data.choice == question["correct"]
-        else 0
-    )
-    db.add(
-        Answer(
-            room_id=room.id,
-            user_id=user.id,
-            question_index=room.question_index,
-            choice=data.choice,
-            points=points,
-        )
-    )
-    db.flush()
-    room.revision += 1
-    answered = db.scalar(
-        select(func.count())
-        .select_from(Answer)
-        .where(Answer.room_id == room.id, Answer.question_index == room.question_index)
-    )
-    count = db.scalar(
-        select(func.count()).select_from(Player).where(Player.room_id == room.id)
-    )
-    if answered >= count and room.mode == "quiz":
-        reveal(db, room)
-    db.commit()
-    result, events = prepare_response(db, room, user.id)
-    background.add_task(publish, events)
     return result
 
 
@@ -274,18 +210,28 @@ def message(
     room_id: str,
     data: MessageIn,
     background: BackgroundTasks,
-    user: User = Depends(current_user),
+    user: User = Depends(room_user),
     db: Session = Depends(get_db, scope="function"),
 ):
     rate_limit(db, f"chat:{user.id}", 20)
     room = member_room(db, room_id, user, lock=True)
     if not data.body.strip():
         raise HTTPException(422, "empty_message")
-    db.add(Message(room_id=room.id, user_id=user.id, body=data.body.strip()))
+    item = Message(room_id=room.id, user_id=user.id, body=data.body.strip())
+    db.add(item)
     room.revision += 1
     db.commit()
-    events = room_events(db, room)
+    state = matches.mount(db, room)
+    entry, author = plain(item), plain(db.get(User, user.id))
     db.close()
+    with matches.lock:
+        if not any(m.id == entry.id for m, _ in state.messages):
+            state.messages.append((entry, author))
+            state.messages = state.messages[-80:]
+            state.room.revision += 1
+            if state.room.status == "finished":
+                matches.checkpoint(state)
+        events = matches.events(state)
     background.add_task(publish, events)
     return {"ok": True}
 
@@ -295,13 +241,15 @@ def invite(
     room_id: str,
     data: InviteIn,
     background: BackgroundTasks,
-    user: User = Depends(current_user),
+    user: User = Depends(room_user),
     db: Session = Depends(get_db, scope="function"),
 ):
     rate_limit(db, f"invite:{user.id}", 30)
     room = member_room(db, room_id, user, lock=True)
-    if room.status != "lobby":
-        raise HTTPException(409, "game_started")
+    with matches.lock:
+        state = matches.rooms.get(room_id)
+        if (state.room.status if state else room.status) != "lobby":
+            raise HTTPException(409, "game_started")
     low, high = sorted([user.id, data.user_id])
     if not db.scalar(
         select(Friendship).where(

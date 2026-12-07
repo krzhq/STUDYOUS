@@ -1,19 +1,12 @@
-import logging
 import math
-from datetime import datetime
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select
-from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.exc import OperationalError
-from sqlalchemy.exc import TimeoutError as DatabaseTimeout
+from sqlalchemy import select
 
-from ..database import SessionLocal, run_db
-from ..models import Answer, Game, GameResult, Message, Player, Room, User, now
+from ..models import Player, Room, now
 from ..security import public_user
 from . import standing
 from .realtime import hub, publish
-from .study import award
 
 ROUND_ANIMATION_SECONDS = 6
 ISLANDS = [(0.23, 0.28), (0.77, 0.28), (0.23, 0.70), (0.77, 0.70)]
@@ -78,21 +71,9 @@ def position(room, player, count, choice=None):
     }
 
 
-def snapshots(db, room, user_ids):
-    """Read common room state once, then personalize without further SQL."""
-    user_ids = set(user_ids)
-    rows = db.execute(
-        select(Player, User)
-        .join(User, Player.user_id == User.id)
-        .where(Player.room_id == room.id)
-    ).all()
+def build_views(room, user_ids, rows, answers, messages, host, title):
     by_id = {u.id: u for _, u in rows}
     players, ranks = ranked_players(room, [p for p, _ in rows])
-    answers = db.scalars(
-        select(Answer).where(
-            Answer.room_id == room.id, Answer.question_index == room.question_index
-        )
-    ).all()
     by_answer = {a.user_id: a for a in answers}
     question = None
     if room.question_index >= 0:
@@ -106,13 +87,6 @@ def snapshots(db, room, user_ids):
             question.update(
                 correct=source["correct"], explanation=source.get("explanation", "")
             )
-    messages = db.execute(
-        select(Message, User)
-        .join(User, Message.user_id == User.id)
-        .where(Message.room_id == room.id)
-        .order_by(Message.created_at.desc())
-        .limit(80)
-    ).all()
     roster = []
     for p in players:
         a = by_answer.get(p.user_id)
@@ -160,7 +134,7 @@ def snapshots(db, room, user_ids):
         "id": room.id,
         "code": room.code,
         "host_id": room.host_id,
-        "host": public_user(db.get(User, room.host_id)),
+        "host": public_user(host),
         "mode": room.mode,
         "revision": room.revision,
         "status": room.status,
@@ -194,7 +168,6 @@ def snapshots(db, room, user_ids):
             for m, u in reversed(messages)
         ],
     }
-    title = db.get(Game, room.game_id).title if room.host_id in user_ids else ""
     choices = (
         {p.user_id: p.motion.get("choice") for p in players}
         if room.mode == "standing" and room.status == "question"
@@ -210,87 +183,7 @@ def snapshots(db, room, user_ids):
     }
 
 
-def snapshot(db, room, user_id):
-    return snapshots(db, room, [user_id])[user_id]
-
-
-def finish_room(db, room):
-    players = db.scalars(select(Player).where(Player.room_id == room.id)).all()
-    players, ranks = ranked_players(room, players)
-    room.status = "finished"
-    room.revision += 1
-    for p in players:
-        award(db, p.user_id, "first_game")
-        earned_win = (
-            p.score > 0 if room.mode == "quiz" else p.alive and p.correct_count > 0
-        )
-        if ranks[p.user_id] == 1 and earned_win:
-            award(db, p.user_id, "quiz_winner")
-            if room.mode in ("spike", "standing"):
-                award(
-                    db,
-                    p.user_id,
-                    "spike_survivor" if room.mode == "spike" else "island_survivor",
-                )
-        db.execute(
-            insert(GameResult)
-            .values(
-                room_id=room.id,
-                user_id=p.user_id,
-                mode=room.mode,
-                rank=ranks[p.user_id],
-                health_units=p.health_units,
-                correct_count=p.correct_count,
-                response_ms=p.response_ms,
-                score=p.score,
-            )
-            .on_conflict_do_nothing(index_elements=["room_id", "user_id"])
-        )
-
-
-def reveal(db, room):
-    if room.status != "question":
-        return
-    if room.mode == "standing":
-        standing.simulate(db, room)
-        db.execute(
-            delete(Answer).where(
-                Answer.room_id == room.id, Answer.question_index == room.question_index
-            )
-        )
-        question = room.questions[room.question_index]
-        for player in db.scalars(
-            select(Player).where(Player.room_id == room.id, Player.alive == True)
-        ):
-            choice = player.motion.get("choice")
-            if (
-                choice is not None
-                and not player.motion.get("jump_start")
-                and not player.motion.get("fall_start")
-            ):
-                arrived = datetime.fromisoformat(player.motion["choice_since"])
-                elapsed = max(0, (arrived - room.question_started).total_seconds())
-                db.add(
-                    Answer(
-                        room_id=room.id,
-                        user_id=player.user_id,
-                        question_index=room.question_index,
-                        choice=choice,
-                        points=round(
-                            500 + 500 * max(0, 1 - elapsed / question["seconds"])
-                        )
-                        if choice == question["correct"]
-                        else 0,
-                        created_at=arrived,
-                    )
-                )
-        db.flush()
-    answers = db.scalars(
-        select(Answer).where(
-            Answer.room_id == room.id, Answer.question_index == room.question_index
-        )
-    ).all()
-    players = db.scalars(select(Player).where(Player.room_id == room.id)).all()
+def resolve_state(room, players, answers):
     by_answer = {a.user_id: a for a in answers}
     correct = room.questions[room.question_index]["correct"]
     eligible = [p for p in players if p.alive]
@@ -356,112 +249,33 @@ def reveal(db, room):
             if exhausted
             else ""
         )
-    db.commit()
 
 
-def advance(db, room):
+def advance_state(room, players):
     if room.finish_after_reveal or room.question_index + 1 >= len(room.questions):
-        finish_room(db, room)
-    else:
-        if room.status == "lobby":
-            for p in db.scalars(select(Player).where(Player.room_id == room.id)):
-                p.health_units = len(room.questions)
-                p.alive = True
-        room.question_index += 1
-        room.status = "question"
-        room.question_started = now()
-        if room.mode == "standing":
-            for p in db.scalars(select(Player).where(Player.room_id == room.id)):
-                p.motion = standing.spawn(p, room.question_started, room.question_index)
-        room.resolved_at = None
-        room.round_outcome = {}
-        room.finish_after_reveal = False
-        room.revision += 1
-    db.commit()
-
-
-def tick_room(db, room):
-    moved = standing.simulate(db, room)
-    room.motion_changed = moved
-    if (
-        room.status == "question"
-        and (now() - room.question_started).total_seconds()
-        >= room.questions[room.question_index]["seconds"]
-    ):
-        reveal(db, room)
         return True
-    if (
-        room.mode != "quiz"
-        and room.status == "reveal"
-        and room.resolved_at
-        and (now() - room.resolved_at).total_seconds() >= ROUND_ANIMATION_SECONDS
-    ):
-        advance(db, room)
-        return True
-    if moved:
-        db.commit()
+    if room.status == "lobby":
+        for p in players:
+            p.health_units = len(room.questions)
+            p.alive = True
+    room.question_index += 1
+    room.status = "question"
+    room.question_started = now()
+    if room.mode == "standing":
+        for p in players:
+            p.motion = standing.spawn(p, room.question_started, room.question_index)
+    room.resolved_at = None
+    room.round_outcome = {}
+    room.finish_after_reveal = False
+    room.revision += 1
     return False
 
 
-def motion_events(db, room):
-    players = db.scalars(select(Player).where(Player.room_id == room.id)).all()
-    return [
-        (
-            [room.host_id, *(p.user_id for p in players)],
-            {
-                "type": "motion",
-                "room_id": room.id,
-                "question_index": room.question_index,
-                "server_now": now().isoformat(),
-                "players": [
-                    {
-                        "id": p.user_id,
-                        "position": standing.point(p, position(room, p, len(players))),
-                        "choice": p.motion.get("choice"),
-                        "motion": standing.render_motion(p),
-                    }
-                    for p in players
-                ],
-            },
-        )
-    ]
-
-
-def room_bundle(db, room, extra_ids=()):
-    ids = [
-        room.host_id,
-        *db.scalars(select(Player.user_id).where(Player.room_id == room.id)).all(),
-    ]
-    recipients = {uid for uid in ids if hub.connections.get(uid)}
-    audience = recipients | set(extra_ids)
-    views = snapshots(db, room, audience) if audience else {}
-    return views, [([uid], {"type": "room", "room": views[uid]}) for uid in recipients]
-
-
-def room_events(db, room):
-    return room_bundle(db, room)[1]
-
-
 def presence_events(user_id):
-    events = []
-    with SessionLocal() as db:
-        room_ids = select(Player.room_id).where(Player.user_id == user_id)
-        for room in db.scalars(
-            select(Room).where(
-                ((Room.host_id == user_id) | Room.id.in_(room_ids)),
-                Room.status != "finished",
-            )
-        ):
-            events.extend(room_events(db, room))
-    return events
+    from .matches import matches
+
+    return matches.presence_events(user_id)
 
 
 async def broadcast_presence(user_id):
-    try:
-        events = await run_db(presence_events, user_id)
-    except (DatabaseTimeout, OperationalError):
-        logging.getLogger("studyous.database").warning(
-            "Presence refresh postponed: database unavailable"
-        )
-        return
-    await publish(events)
+    await publish(presence_events(user_id))

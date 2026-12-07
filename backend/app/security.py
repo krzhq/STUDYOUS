@@ -66,6 +66,29 @@ def current_user(
         raise HTTPException(401, "auth_required")
 
 
+def room_user(
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+):
+    """Validate every access JWT; an admitted match member needs no SQL lookup."""
+    from .services.matches import matches
+
+    try:
+        payload = jwt.decode(
+            creds.credentials if creds else "",
+            settings.jwt_secret,
+            algorithms=["HS256"],
+            options={"require": ["exp", "sub", "type"]},
+        )
+        if payload["type"] != "access":
+            raise ValueError()
+        cached = matches.cached_user(payload["sub"])
+        if cached is not None:
+            return cached
+    except (jwt.PyJWTError, ValueError):
+        raise HTTPException(401, "auth_required") from None
+    return current_user(creds)
+
+
 def teacher(user: Annotated[User, Depends(current_user)]):
     if user.role != "teacher":
         raise HTTPException(403, "teacher_required")

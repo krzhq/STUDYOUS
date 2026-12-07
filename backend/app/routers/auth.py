@@ -1,24 +1,25 @@
 import jwt
-from fastapi import APIRouter, Depends, Request, Response, HTTPException
-from sqlalchemy import select, delete
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+
+from ..config import settings
 from ..database import get_db
-from ..models import User, Credential, now
-from ..schemas import Register, Login, ProfileIn
+from ..models import Credential, User, now
+from ..schemas import Login, ProfileIn, Register
 from ..security import (
-    hasher,
-    verify,
     DUMMY_HASH,
     access_token,
-    issue_credential,
-    digest,
     current_user,
-    safe_origin,
-    rate_limit,
+    digest,
+    hasher,
+    issue_credential,
     public_user,
+    rate_limit,
+    safe_origin,
+    verify,
 )
-from ..config import settings
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -150,6 +151,9 @@ def update_me(
         raise HTTPException(401, "auth_required")
     user.name = data.name
     db.commit()
+    from ..services.matches import matches
+
+    matches.update_user(public_user(user))
     return public_user(user)
 
 

@@ -4,9 +4,8 @@ import math
 from datetime import datetime, timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import select
 
-from ..models import Player, now
+from ..models import now
 
 WIDTH, HEIGHT = 960, 600
 ISLANDS = [(0.23, 0.28), (0.77, 0.28), (0.23, 0.70), (0.77, 0.70)]
@@ -41,14 +40,14 @@ def spawn(player, at, round_index):
     }
 
 
-def simulate(db, room):
+def simulate_players(room, players):
     if room.mode != "standing" or room.status != "question":
         return False
     deadline = room.question_started + timedelta(
         seconds=room.questions[room.question_index]["seconds"]
     )
     at = min(now(), deadline)
-    for player in db.scalars(select(Player).where(Player.room_id == room.id)):
+    for player in players:
         if not player.alive:
             continue
         state = dict(
@@ -115,7 +114,7 @@ def simulate(db, room):
     return True
 
 
-def controls(db, room, player, data, source, *, commit=True, received_at=None):
+def apply_controls(room, player, data, source, *, received_at=None):
     if (
         room.mode != "standing"
         or room.status != "question"
@@ -136,8 +135,6 @@ def controls(db, room, player, data, source, *, commit=True, received_at=None):
     )
     state["jump_request"] = bool(state.get("jump_request") or data.jump)
     player.motion = state
-    if commit:
-        db.commit()
 
 
 def render_motion(player, at=None):

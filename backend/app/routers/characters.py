@@ -1,10 +1,12 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from ..database import get_db
-from ..models import User, Friendship
+
 from ..characters import CATALOG, CharacterUpdate
+from ..database import get_db
+from ..models import Friendship, User
 from ..security import current_user, public_user, rate_limit
+from ..services.matches import matches
 from ..services.realtime import hub
 from ..services.rooms import broadcast_presence
 
@@ -59,6 +61,7 @@ def save_character(
         "character_revision": user.character_revision,
     }
     db.close()
+    matches.update_user(event["user"])
     background.add_task(hub.send, recipients, event)
     background.add_task(broadcast_presence, user_id)
     return result

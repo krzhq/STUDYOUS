@@ -271,6 +271,9 @@ def save_avatar_url(user_id, avatar_url):
             raise HTTPException(401, "auth_required")
         user.avatar = avatar_url
         db.commit()
+        from ..services.matches import matches
+
+        matches.update_user(public_user(user))
         return public_user(user)
 
 

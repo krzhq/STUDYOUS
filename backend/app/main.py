@@ -16,111 +16,57 @@ from sqlalchemy.exc import TimeoutError as DatabaseTimeout
 
 from .config import settings
 from .database import SessionLocal, run_db
-from .models import Credential, Player, Room, now
+from .models import Credential, now
 from .routers import auth, characters, feedback, games, rooms, social, study
 from .schemas import MovementIn
 from .security import digest
 from .services.inputs import inputs
+from .services.matches import matches
 from .services.media import media_storage
-from .services.realtime import hub, publish, wake_clock
-from .services.rooms import (
-    broadcast_presence,
-    motion_events,
-    room_events,
-    tick_room,
-)
-from .services.standing import controls
+from .services.realtime import hub
+from .services.rooms import broadcast_presence
 
 log = logging.getLogger("studyous")
 
 
 def active_room_ids():
-    with SessionLocal() as db:
-        return db.scalars(
-            select(Room.id).where(
-                (Room.status == "question")
-                | ((Room.status == "reveal") & (Room.mode != "quiz"))
-            )
-        ).all()
+    return matches.active_ids()
 
 
 def tick_room_events(room_id):
-    with SessionLocal() as db:
-        room = db.scalar(
-            select(Room).where(Room.id == room_id).with_for_update(skip_locked=True)
-        )
-        if not room:
-            return []  # Keep pending one-shot jumps when another request holds the room.
-        pending = inputs.for_room(room_id)
-        if pending and room.mode == "standing" and room.status == "question":
-            players = {
-                p.user_id: p
-                for p in db.scalars(select(Player).where(Player.room_id == room_id))
-            }
-            deadline = (
-                room.question_started.timestamp()
-                + room.questions[room.question_index]["seconds"]
-            )
-            for item in pending:
-                if item.received_at.timestamp() > deadline:
-                    continue
-                try:
-                    controls(
-                        db,
-                        room,
-                        players.get(item.user_id),
-                        item.data,
-                        item.source,
-                        commit=False,
-                        received_at=item.received_at,
-                    )
-                except HTTPException:
-                    pass
-        changed = tick_room(db, room)
-        events = (
-            room_events(db, room)
-            if changed
-            else motion_events(db, room)
-            if getattr(room, "motion_changed", False)
-            else []
-        )
-        db.commit()
-    inputs.acknowledge(pending)  # Clear jumps only after successful persistence.
-    return events
+    return matches.tick(room_id)
 
 
 async def room_clock():
     while True:
-        room_ids = []
         try:
-            room_ids = await run_db(active_room_ids)
+            room_ids = active_room_ids()
             for room_id in room_ids:
-                events = await run_db(tick_room_events, room_id)
-                await publish(events)
+                hub.dispatch(tick_room_events(room_id))
         except Exception:
             log.exception("Room clock failed")
-        if room_ids or hub.clock_wakeup is None:
-            await asyncio.sleep(0.08 if room_ids else 1)
-        else:
-            try:
-                await asyncio.wait_for(hub.clock_wakeup.wait(), timeout=1)
-            except TimeoutError:
-                pass
-            hub.clock_wakeup.clear()
+        await asyncio.sleep(0.05)
 
 
 @asynccontextmanager
 async def lifespan(app):
-    hub.clock_wakeup = asyncio.Event()
     task = asyncio.create_task(room_clock())
+    saving = asyncio.create_task(matches.persistence_worker())
     try:
         yield
     finally:
         task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+        await asyncio.gather(task, return_exceptions=True)
+        # Let an in-flight boundary transaction finish before stopping its worker.
+        for _ in range(40):
+            with matches.lock:
+                pending = bool(matches.pending) or matches.saving
+            if not pending:
+                break
+            await asyncio.sleep(0.2)
+        saving.cancel()
+        await asyncio.gather(saving, return_exceptions=True)
+        await hub.stop_senders()
 
 
 app = FastAPI(title="Studyous", lifespan=lifespan)
@@ -235,7 +181,6 @@ async def websocket(ws: WebSocket):
                 try:
                     data = MovementIn.model_validate_json(message)
                     inputs.submit(user_id, connection_key, data)
-                    await wake_clock()
                 except ValidationError:
                     pass  # Stale/forged inputs never change the world or answers.
             else:

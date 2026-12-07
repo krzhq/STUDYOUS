@@ -66,6 +66,16 @@ def client():
 
 @pytest.fixture(autouse=True)
 def reset_test_rate_buckets():
+    import time
+    from app.services.matches import matches
+
+    deadline = time.monotonic() + 5
+    while matches.saving and time.monotonic() < deadline:
+        time.sleep(0.01)
+    with matches.lock:
+        matches.rooms.clear()
+        matches.pending.clear()
+        matches.retry_at.clear()
     with SessionLocal() as db:
         db.execute(delete(RateBucket))
         db.commit()
@@ -193,13 +203,19 @@ def test_slow_room_broadcast_releases_connection_before_network(
     pool, factory = tiny_pool
     owner = threading.get_ident()
     bind_test_sessions(monkeypatch, main, factory)
-    bind_test_sessions(monkeypatch, room_service, factory)
     monkeypatch.setattr(
         realtime.hub, "connections", defaultdict(set, {host["id"]: {object()}})
     )
     if source == "clock":
         monkeypatch.setattr(main, "active_room_ids", lambda: [])
-        monkeypatch.setattr(main, "tick_room", lambda db, room: True)
+        from app.services.matches import matches
+
+        with matches.lock:
+            state = matches.rooms[rid]
+            state.room.mode = "standing"
+            state.room.status = "question"
+            state.room.question_index = 0
+            state.room.question_started = now()
 
     async def scenario():
         sending = asyncio.Event()
@@ -312,9 +328,9 @@ def test_ten_real_websockets_in_lobby_return_all_connections(client, monkeypatch
                 time.sleep(0.01)
             assert engine.pool.checkedout() == 0
             assert client.get("/api/auth/me", headers=students[0][1]).status_code == 200
-        # Subscriber count must not multiply DB reads (one common room read).
+        # Even ten subscribers must require zero SQL reads for a room snapshot.
         from sqlalchemy import event
-        from app.services.rooms import room_events
+        from app.services.matches import matches
         import threading
 
         owner = threading.get_ident()
@@ -324,15 +340,14 @@ def test_ten_real_websockets_in_lobby_return_all_connections(client, monkeypatch
             if threading.get_ident() == owner:
                 queries.append(1)
 
-        with SessionLocal() as db:
-            stored = db.get(Room, room["id"])
-            event.listen(engine, "before_cursor_execute", count_queries)
-            try:
-                events = room_events(db, stored)
-            finally:
-                event.remove(engine, "before_cursor_execute", count_queries)
+        event.listen(engine, "before_cursor_execute", count_queries)
+        try:
+            with matches.lock:
+                events = matches.events(matches.rooms[room["id"]])
+        finally:
+            event.remove(engine, "before_cursor_execute", count_queries)
         assert len(events) == 10
-        assert len(queries) <= 6
+        assert len(queries) == 0
         assert all(event[1]["room"]["title"] == "" for event in events)
 
 
@@ -983,6 +998,7 @@ def test_real_multiplayer_sockets_chat_invites_and_server_score(client):
         assert ended["status"] == "finished"
         assert receive_room(ws1, "finished")["status"] == "finished"
         ws2.receive_json()
+    wait_saved(rid)
     assert (
         "first_game"
         in client.get("/api/study/stats", headers=sh).json()["achievements"]
@@ -1067,43 +1083,59 @@ def mode_room(client, mode, count=3, size=2):
     return room["id"], hh, students
 
 
+def wait_saved(rid):
+    import time
+    from app.services.matches import matches
+
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        with matches.lock:
+            state = matches.rooms[rid]
+            if state.saved_revision >= state.room.revision:
+                return
+        time.sleep(0.01)
+    raise AssertionError("Boundary checkpoint was not persisted")
+
+
 def expire_round(client, rid, headers):
-    with SessionLocal() as db:
-        room = db.scalar(select(Room).where(Room.id == rid).with_for_update())
-        room.question_started = now() - timedelta(seconds=10)
-        db.commit()
+    from app import main
+    from app.services.matches import matches
+
+    with matches.lock:
+        matches.rooms[rid].room.question_started = now() - timedelta(seconds=10)
+        main.tick_room_events(rid)
     response = client.get("/api/rooms/" + rid, headers=headers)
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "reveal"
+    wait_saved(rid)
     return response.json()
 
 
 def after_animation(client, rid, headers):
-    with SessionLocal() as db:
-        room = db.scalar(select(Room).where(Room.id == rid).with_for_update())
-        room.resolved_at = now() - timedelta(seconds=10)
-        db.commit()
+    from app import main
+    from app.services.matches import matches
+
+    with matches.lock:
+        matches.rooms[rid].room.resolved_at = now() - timedelta(seconds=10)
+        main.tick_room_events(rid)
+    wait_saved(rid)
     return client.get("/api/rooms/" + rid, headers=headers).json()
 
 
 def stand_on_island(rid, user_id, choice):
     from app.services.standing import spawn, ISLANDS
+    from app.services.matches import matches
 
-    with SessionLocal() as db:
-        # Serialize deliberate test positioning with the real background clock.
-        room = db.scalar(select(Room).where(Room.id == rid).with_for_update())
-        p = db.scalar(
-            select(Player).where(Player.room_id == rid, Player.user_id == user_id)
-        )
-        state = spawn(p, now(), room.question_index)
-        state.update(
+    with matches.lock:
+        state = matches.rooms[rid]
+        p = state.players[user_id]
+        p.motion = spawn(p, now(), state.room.question_index)
+        p.motion.update(
             x=ISLANDS[choice][0] * 960,
             y=ISLANDS[choice][1] * 600,
             choice=choice,
             choice_since=now().isoformat(),
         )
-        p.motion = state
-        db.commit()
 
 
 def test_spike_fractional_damage_simultaneous_elimination_and_two_player_tie(client):
@@ -1471,13 +1503,12 @@ def test_standing_keys_drive_jump_and_only_final_island_counts(client, monkeypat
     user, headers = students[0]
     clock = [now()]
     monkeypatch.setattr(standing, "now", lambda: clock[0])
-    with SessionLocal() as db:
-        room = db.get(Room, rid)
-        player = db.scalar(
-            select(Player).where(Player.room_id == rid, Player.user_id == user["id"])
-        )
+    from app.services.matches import matches
+
+    with matches.lock:
+        room = matches.rooms[rid].room
+        player = matches.rooms[rid].players[user["id"]]
         player.motion = standing.spawn(player, clock[0], 0)
-        db.commit()
         start_x = player.motion["x"]
         for i in range(19):
             data = MovementIn(
@@ -1489,10 +1520,9 @@ def test_standing_keys_drive_jump_and_only_final_island_counts(client, monkeypat
                 jump=i == 0,
                 seq=i,
             )
-            standing.controls(db, room, player, data, "test-connection")
+            standing.apply_controls(room, player, data, "test-connection")
             clock[0] += timedelta(seconds=0.05)
-            standing.simulate(db, room)
-            db.commit()
+            standing.simulate_players(room, list(matches.rooms[rid].players.values()))
         assert player.motion["choice"] == 0 and not player.motion["jump_start"]
         assert 0 < start_x - player.motion["x"] < 300
         with pytest.raises(ValidationError):
@@ -1587,73 +1617,57 @@ def test_input_mailbox_preserves_jump_and_newer_keys():
     assert not mailbox.for_room(rid)
 
 
-def test_queued_jump_survives_room_lock_and_delayed_tick(client, monkeypatch):
+def test_ram_physics_ignores_sql_locks_and_issues_zero_queries(client, monkeypatch):
     from app import main
     from app.schemas import MovementIn
     from app.services import standing
-    from app.services.inputs import InputMailbox
+    from app.services.inputs import inputs
+    from app.services.matches import matches
+    from sqlalchemy import event
 
     monkeypatch.setattr(main, "active_room_ids", lambda: [])
-    mailbox = InputMailbox()
-    monkeypatch.setattr(main, "inputs", mailbox)
     rid, _, students = mode_room(client, "standing", count=2)
+    wait_saved(rid)
     uid = students[0][0]["id"]
     clock = [now()]
     monkeypatch.setattr(standing, "now", lambda: clock[0])
-    with SessionLocal() as db:
-        player = db.scalar(
-            select(Player).where(Player.room_id == rid, Player.user_id == uid)
-        )
+    with matches.lock:
+        state = matches.rooms[rid]
+        player = state.players[uid]
         player.motion = standing.spawn(player, clock[0], 0)
         start_x = player.motion["x"]
-        db.commit()
-    mailbox.submit(
-        uid,
-        "socket",
-        MovementIn(
-            type="move",
-            room_id=rid,
-            question_index=0,
-            dx=-1,
-            dy=-1,
-            jump=True,
-            seq=1,
-        ),
-    )
     with SessionLocal() as locked:
         locked.scalar(select(Room).where(Room.id == rid).with_for_update())
-        assert main.tick_room_events(rid) == []
-        assert mailbox.for_room(rid)[0].data.jump
-    clock[0] += timedelta(seconds=0.6)
-    main.tick_room_events(rid)
-    assert not mailbox.for_room(rid)
-    with SessionLocal() as db:
-        player = db.scalar(
-            select(Player).where(Player.room_id == rid, Player.user_id == uid)
-        )
-        assert player.motion["x"] < start_x - 100
-        assert player.motion["jump_start"] and not player.motion["fall_start"]
-        previous_x = player.motion["x"]
-    mailbox.submit(
-        uid,
-        "socket",
-        MovementIn(
-            type="move",
-            room_id=rid,
-            question_index=0,
-            dx=-1,
-            dy=0,
-            jump=False,
-            seq=2,
-        ),
-    )
-    clock[0] += timedelta(seconds=0.1)
-    main.tick_room_events(rid)
-    with SessionLocal() as db:
-        player = db.scalar(
-            select(Player).where(Player.room_id == rid, Player.user_id == uid)
-        )
-        assert player.motion["x"] < previous_x
+        statements = []
+
+        def record(*args):
+            statements.append(args[2])
+
+        event.listen(engine, "before_cursor_execute", record)
+        try:
+            for seq in range(19):
+                inputs.submit(
+                    uid,
+                    "socket",
+                    MovementIn(
+                        type="move",
+                        room_id=rid,
+                        question_index=0,
+                        dx=-1 if seq < 18 else 0,
+                        dy=-1 if seq < 8 else 0,
+                        jump=seq == 0,
+                        seq=seq,
+                    ),
+                )
+                clock[0] += timedelta(seconds=0.05)
+                events = main.tick_room_events(rid)
+                assert events and events[0][1]["type"] == "motion"
+                assert matches.view(rid, uid)["status"] == "question"
+            assert not statements, f"Realtime performed {len(statements)} SQL calls"
+            assert player.motion["x"] < start_x - 150
+            assert player.motion["choice"] == 0
+        finally:
+            event.remove(engine, "before_cursor_execute", record)
 
 
 def test_feedback_persists_authenticated_identity_and_rejects_impersonation(client):
@@ -1695,3 +1709,233 @@ def test_feedback_persists_authenticated_identity_and_rejects_impersonation(clie
         ).status_code
         == 422
     )
+
+
+@pytest.mark.parametrize("mode", ["standing", "spike"])
+def test_live_sockets_and_cached_room_updates_use_zero_sql(client, monkeypatch, mode):
+    from contextlib import ExitStack
+    from sqlalchemy import event
+    from app import main
+    from app.services import standing
+    from app.services.matches import matches
+    from app.services.realtime import publish
+
+    monkeypatch.setattr(main, "active_room_ids", lambda: [])
+    rid, _, students = mode_room(client, mode, count=2)
+    wait_saved(rid)
+    tickets = [
+        client.post("/api/auth/socket-ticket", headers=h).json()["ticket"]
+        for _, h in students
+    ]
+    with ExitStack() as stack:
+        sockets = [
+            stack.enter_context(
+                client.websocket_connect(
+                    "/ws?ticket=" + t, headers={"origin": "http://localhost:8000"}
+                )
+            )
+            for t in tickets
+        ]
+        for ws in sockets:
+            assert ws.receive_json()["type"] == "connected"
+            receive_room(ws, "question")
+        clock = [now()]
+        monkeypatch.setattr(standing, "now", lambda: clock[0])
+        with matches.lock:
+            state = matches.rooms[rid]
+            for p in state.players.values():
+                p.motion = standing.spawn(p, clock[0], 0)
+        statements = []
+
+        def record(*args):
+            statements.append(args[2])
+
+        event.listen(engine, "before_cursor_execute", record)
+        try:
+            for seq in range(6):
+                for ws in sockets:
+                    ws.send_json(
+                        {
+                            "type": "move",
+                            "room_id": rid,
+                            "question_index": 0,
+                            "dx": -1,
+                            "dy": -1,
+                            "jump": seq == 0,
+                            "seq": seq,
+                        }
+                    )
+                    ws.send_text("ping")
+                    for _ in range(30):
+                        if ws.receive_json().get("type") == "pong":
+                            break
+                    else:
+                        raise AssertionError("Socket stopped responding")
+                clock[0] += timedelta(seconds=0.05)
+                events = main.tick_room_events(rid)
+                client.portal.call(publish, events)
+                for _, headers in students:
+                    assert (
+                        client.get("/api/rooms/" + rid, headers=headers).status_code
+                        == 200
+                    )
+            if mode == "standing":
+                event_data = next(e for _, e in events if e["type"] == "motion")
+                assert all(p["motion"]["airborne"] for p in event_data["players"])
+            else:
+                assert (
+                    client.post(
+                        "/api/rooms/" + rid + "/answer",
+                        headers=students[0][1],
+                        json={"choice": 1, "question_index": 0},
+                    ).status_code
+                    == 200
+                )
+            assert statements == [], f"Realtime made {len(statements)} SQL calls"
+            assert engine.pool.checkedout() == 0
+        finally:
+            event.remove(engine, "before_cursor_execute", record)
+
+
+def test_slow_checkpoint_never_blocks_physics(client, monkeypatch):
+    import threading
+    import time
+    from app import main
+    from app.services import matches as module, standing
+    from app.schemas import MovementIn
+    from app.services.inputs import inputs
+
+    started, release = threading.Event(), threading.Event()
+    save = module.save_checkpoint
+
+    def delayed(state):
+        started.set()
+        assert release.wait(5)
+        save(state)
+
+    monkeypatch.setattr(module, "save_checkpoint", delayed)
+    monkeypatch.setattr(main, "active_room_ids", lambda: [])
+    try:
+        rid, _, students = mode_room(client, "standing", count=2)
+        assert started.wait(3)
+        uid = students[0][0]["id"]
+        clock = [now()]
+        monkeypatch.setattr(standing, "now", lambda: clock[0])
+        state = module.matches.rooms[rid]
+        p = state.players[uid]
+        p.motion = standing.spawn(p, clock[0], 0)
+        initial = p.motion["x"]
+        inputs.submit(
+            uid,
+            "socket",
+            MovementIn(
+                type="move",
+                room_id=rid,
+                question_index=0,
+                dx=-1,
+                dy=-1,
+                jump=True,
+                seq=0,
+            ),
+        )
+        clock[0] += timedelta(seconds=0.2)
+        began = time.monotonic()
+        events = main.tick_room_events(rid)
+        assert time.monotonic() - began < 0.5
+        assert events and p.motion["x"] < initial - 30 and p.motion["jump_start"]
+        assert not release.is_set(), "Movement waited for the persistence task"
+    finally:
+        release.set()
+    wait_saved(rid)
+
+
+def test_checkpoint_retry_keeps_newest_result_and_is_idempotent(client, monkeypatch):
+    import asyncio
+    import threading
+    from copy import deepcopy
+    from app import main
+    from app.services import matches as module
+
+    monkeypatch.setattr(main, "active_room_ids", lambda: [])
+    rid, _, _ = mode_room(client, "spike", count=2)
+    wait_saved(rid)
+    service = module.Matches()
+    state = deepcopy(module.matches.rooms[rid])
+    service.rooms[rid] = state
+    state.room.status = "finished"
+    state.room.revision += 1
+    service.checkpoint(state)
+    save = module.save_checkpoint
+    started, release = threading.Event(), threading.Event()
+    attempts = []
+
+    def transient_failure(snapshot):
+        attempts.append(snapshot.room.revision)
+        if len(attempts) == 1:
+            started.set()
+            assert release.wait(3)
+            raise ConnectionError("Simulated storage outage")
+        save(snapshot)
+
+    monkeypatch.setattr(module, "save_checkpoint", transient_failure)
+
+    async def scenario():
+        task = asyncio.create_task(service.persistence_worker())
+        try:
+            assert await asyncio.to_thread(started.wait, 2)
+            with service.lock:
+                state.room.revision += 1
+                for p in state.players.values():
+                    p.score = 100
+                service.checkpoint(state)
+            release.set()
+            for _ in range(200):
+                with service.lock:
+                    if rid in service.retry_at:
+                        assert service.pending[rid].room.revision == state.room.revision
+                        service.retry_at[rid] = 0
+                        break
+                await asyncio.sleep(0.01)
+            else:
+                raise AssertionError("Failed snapshot was not queued for retry")
+            for _ in range(300):
+                if state.saved_revision >= state.room.revision:
+                    break
+                await asyncio.sleep(0.01)
+            else:
+                raise AssertionError("Latest result was not saved")
+        finally:
+            release.set()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(scenario())
+    save(
+        deepcopy(state)
+    )  # A retried final checkpoint cannot duplicate rewards/results.
+    with SessionLocal() as db:
+        results = db.scalars(select(GameResult).where(GameResult.room_id == rid)).all()
+        assert len(results) == 2 and all(r.score == 100 for r in results)
+
+
+def test_restart_replays_interrupted_question_from_last_checkpoint(client, monkeypatch):
+    from app import main
+    from app.services.matches import matches
+    from app.services import standing
+
+    monkeypatch.setattr(main, "active_room_ids", lambda: [])
+    rid, _, students = mode_room(client, "standing", count=2)
+    wait_saved(rid)
+    user, headers = students[0]
+    with matches.lock:
+        previous = matches.rooms.pop(rid)
+        p = previous.players[user["id"]]
+        initial = standing.spawn(p, now(), 0)
+        p.motion.update(x=900, y=500)
+    recovered = client.get("/api/rooms/" + rid, headers=headers)
+    assert recovered.status_code == 200
+    result = recovered.json()
+    assert result["status"] == "question" and result["question_index"] == 0
+    player = next(p for p in result["players"] if p["id"] == user["id"])
+    assert player["position"] == {"x": initial["x"] / 960, "y": initial["y"] / 600}
+    assert result["question_started"] > previous.room.question_started.isoformat()

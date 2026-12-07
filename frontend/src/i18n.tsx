@@ -145,6 +145,12 @@ const rows: Record<string, [string, string, string]> = {
     "WASD / бағыттар — жүру · SPACE — секіру. Уақыт біткенше қоныңыз. Раунд кезіндегі құлау ортаға қайтарады.",
   ],
   jump: ["Прыжок", "Jump", "Секіру"],
+  moveStick: ["Джойстик направления", "Direction joystick", "Бағыт джойстигі"],
+  standingTouchControls: [
+    "Потяни к острову — прыгнешь туда. Отпусти и потяни снова для следующего прыжка.",
+    "Drag toward an island to hop there. Release and drag again for the next hop.",
+    "Аралға қарай тарт — сонда секіресің. Келесі секіру үшін жіберіп, қайта тарт.",
+  ],
   move: ["Движение", "Move", "Жүру"],
   currentIsland: ["Ваш остров", "Your island", "Сіздің аралыңыз"],
   commonIsland: ["ответ не выбран", "no answer selected", "жауап таңдалмады"],

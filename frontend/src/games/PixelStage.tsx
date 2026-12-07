@@ -124,6 +124,9 @@ class BattleScene extends Phaser.Scene {
   reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   keys = new Set<string>();
   jumpQueued = false;
+  touchAxes = { dx: 0, dy: 0 };
+  touchJumpAim?: { dx: number; dy: number };
+  touchAssist = false;
   inputSeq = 0;
   lastInput = 0;
   canControl() {
@@ -157,6 +160,7 @@ class BattleScene extends Phaser.Scene {
     )
       return;
     e.preventDefault();
+    this.touchAssist = false;
     this.keys.add(e.code);
     if (e.code === "Space" && !e.repeat) this.jumpQueued = true;
   };
@@ -166,6 +170,8 @@ class BattleScene extends Phaser.Scene {
   blur = () => {
     this.keys.clear();
     this.jumpQueued = false;
+    this.touchAxes = { dx: 0, dy: 0 };
+    this.touchJumpAim = undefined;
   };
   focusInput = (e: Event) => {
     if (
@@ -178,6 +184,15 @@ class BattleScene extends Phaser.Scene {
   touchControl = (e: Event) => {
     const d = (e as CustomEvent).detail;
     if (d.roomId !== this.state().id || !this.canControl()) return;
+    if (typeof d.dx === "number" && typeof d.dy === "number") {
+      this.touchAssist = true;
+      this.touchAxes = { dx: d.dx, dy: d.dy };
+      if (d.jump) {
+        this.jumpQueued = true;
+        this.touchJumpAim = { ...this.touchAxes };
+      }
+      return;
+    }
     if (d.pressed) {
       this.keys.add(d.code);
       if (d.code === "Space") this.jumpQueued = true;
@@ -787,13 +802,21 @@ class BattleScene extends Phaser.Scene {
       const sent = sendGameInput(
         r.id,
         r.question_index,
-        Number(right) - Number(left),
-        Number(down) - Number(up),
+        this.touchAssist
+          ? (this.touchJumpAim || this.touchAxes).dx
+          : Number(right) - Number(left),
+        this.touchAssist
+          ? (this.touchJumpAim || this.touchAxes).dy
+          : Number(down) - Number(up),
         this.jumpQueued,
         this.inputSeq++,
+        this.touchAssist,
       );
       this.lastInput = time;
-      if (sent) this.jumpQueued = false;
+      if (sent) {
+        this.jumpQueued = false;
+        this.touchJumpAim = undefined;
+      }
     }
     this.actors.forEach((a) => {
       if (a.sprite.anims.currentAnim?.key.startsWith("idle") && !this.reduced)

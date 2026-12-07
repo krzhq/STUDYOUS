@@ -21,6 +21,7 @@ import { GameAudio } from "./audio";
 import { CharacterView } from "../characters/CharacterView";
 import { loadAwardParts } from "./awards";
 import { downloadPhotoStory } from "./PhotoStories";
+import { StandingTouchControls } from "./StandingTouchControls";
 import "./games.css";
 const PixelStage = lazy(() => import("./PixelStage"));
 
@@ -414,6 +415,10 @@ export function PixelRoom({
                         className="standing-controls"
                         aria-label={t("standingControls")}
                       >
+                        <StandingTouchControls
+                          key={room.question_index}
+                          roomId={room.id}
+                        />
                         <div className="standing-dpad">
                           {[
                             ["ArrowUp", "↑"],

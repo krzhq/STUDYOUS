@@ -1670,6 +1670,100 @@ def test_ram_physics_ignores_sql_locks_and_issues_zero_queries(client, monkeypat
             event.remove(engine, "before_cursor_execute", record)
 
 
+@pytest.mark.parametrize("target", range(4))
+def test_assisted_joystick_hops_land_from_every_spawn_and_hold_safely(
+    monkeypatch, target
+):
+    from types import SimpleNamespace
+    from app.services import standing
+    from app.schemas import MovementIn
+    from pydantic import ValidationError
+
+    beginning = now()
+    clock = [beginning]
+    monkeypatch.setattr(standing, "now", lambda: clock[0])
+    room = SimpleNamespace(
+        mode="standing",
+        status="question",
+        question_index=0,
+        question_started=beginning,
+        questions=[{"seconds": 8}],
+    )
+    for slot in range(24):
+        clock[0] = beginning
+        p = SimpleNamespace(slot=slot, alive=True, motion={})
+        p.motion = standing.spawn(p, beginning, 0)
+        tx, ty = standing.ISLANDS[target]
+        dx, dy = tx * 960 - p.motion["x"], ty * 600 - p.motion["y"]
+        length = (dx * dx + dy * dy) ** 0.5
+        data = MovementIn(
+            type="move",
+            room_id="a" * 32,
+            question_index=0,
+            dx=dx / length,
+            dy=dy / length,
+            jump=True,
+            assist=True,
+            seq=1,
+        )
+        standing.apply_controls(room, p, data, "touch")
+        for step in range(35):
+            clock[0] += timedelta(seconds=0.05)
+            if slot % 2 and step == 1:
+                standing.apply_controls(
+                    room,
+                    p,
+                    data.model_copy(update={"dx": 0, "dy": 0, "jump": False, "seq": 2}),
+                    "touch",
+                )
+            standing.simulate_players(room, [p])
+            assert not p.motion.get("fall_start")
+        assert p.motion["choice"] == target and not p.motion["jump_start"]
+    # Coordinates/answer targets cannot be smuggled in as assisted controls.
+    with pytest.raises(ValidationError):
+        MovementIn(
+            type="move",
+            room_id="a" * 32,
+            question_index=0,
+            dx=0,
+            dy=0,
+            seq=1,
+            assist=True,
+            target=2,
+        )
+
+
+def test_quick_touch_flick_keeps_direction_until_physics_consumes_it():
+    from app.schemas import MovementIn
+    from app.services.inputs import InputMailbox
+
+    mailbox = InputMailbox()
+    first = MovementIn(
+        type="move",
+        room_id="a" * 32,
+        question_index=0,
+        dx=-0.85,
+        dy=-0.45,
+        jump=True,
+        assist=True,
+        seq=1,
+    )
+    mailbox.submit("user", "touch", first)
+    mailbox.submit(
+        "user",
+        "touch",
+        first.model_copy(update={"dx": 0, "dy": 0, "jump": False, "seq": 2}),
+    )
+    pending = mailbox.for_room("a" * 32)
+    assert (
+        pending[0].data.jump
+        and pending[0].data.dx == -0.85
+        and pending[0].data.dy == -0.45
+    )
+    mailbox.acknowledge(pending)
+    assert not mailbox.for_room("a" * 32)
+
+
 def test_feedback_persists_authenticated_identity_and_rejects_impersonation(client):
     from app.models import Feedback
 

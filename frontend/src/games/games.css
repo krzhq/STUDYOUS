@@ -621,6 +621,84 @@
   grid-template-rows: repeat(2, 42px);
   gap: 5px;
 }
+.standing-touch-controls {
+  display: none;
+}
+.standing-joystick {
+  width: 116px;
+  height: 116px;
+  flex: 0 0 116px;
+  position: relative;
+  border-radius: 50%;
+  border: 1px solid #bacbbb;
+  background: radial-gradient(circle, #f8faf2 20%, #e1eadd 70%);
+  box-shadow: inset 0 2px 10px #25483e12;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+.joystick-guide {
+  position: absolute;
+  inset: 10px;
+  text-align: center;
+  white-space: pre;
+  font-size: 23px;
+  line-height: 46px;
+  color: #78947b;
+  pointer-events: none;
+}
+.joystick-knob {
+  position: absolute;
+  inset: 33px;
+  border-radius: 50%;
+  background: #315643;
+  border: 3px solid #f4f7ed;
+  box-shadow: 0 3px 9px #25483e35;
+  pointer-events: none;
+  transition: transform 90ms ease-out;
+}
+.standing-joystick.active .joystick-knob {
+  transition: none;
+}
+.standing-touch-action {
+  flex: 1;
+  max-width: 220px;
+}
+.standing-touch-action .standing-touch-jump {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 60px;
+  width: 100%;
+  border-radius: 16px;
+  font-weight: 600;
+}
+.standing-touch-jump > span {
+  font-size: 24px;
+}
+.standing-touch-action p {
+  font-size: 0.7rem;
+  line-height: 1.5;
+  margin: 8px 0 0;
+  color: var(--muted);
+}
+@media (pointer: coarse), (max-width: 720px) {
+  .standing-help {
+    display: none;
+  }
+  .standing-touch-controls {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    width: 100%;
+  }
+  .standing-controls > .standing-dpad,
+  .standing-controls > .standing-jump {
+    display: none;
+  }
+}
 .standing-controls button {
   background: #ecf0e5;
   border: 1px solid #c9d3c0;

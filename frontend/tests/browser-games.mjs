@@ -69,52 +69,48 @@ async function islandJump(
   sideMs = 480,
 ) {
   await page.locator(".pixel-stage[data-ready=true]").focus();
-  // Exercise real simultaneous touch pointers on the phone, including jump.
-  const touch = page.viewportSize().width < 500;
-  if (touch) await page.locator(".standing-controls").scrollIntoViewIfNeeded();
-  const cdp = touch ? await page.context().newCDPSession(page) : null;
-  const points = new Map();
-  const down = async (key) => {
-    if (!cdp) return page.keyboard.down(key);
-    const selector =
-      key === "Space"
-        ? ".standing-jump"
-        : ".standing-dpad ." +
-          {
-            KeyA: "ArrowLeft",
-            KeyD: "ArrowRight",
-            KeyW: "ArrowUp",
-            KeyS: "ArrowDown",
-          }[key];
-    const box = await page.locator(selector).boundingBox();
-    points.set(key, {
-      x: box.x + box.width / 2,
-      y: box.y + box.height / 2,
-      id: { KeyA: 1, KeyD: 2, KeyW: 3, KeyS: 4, Space: 5 }[key],
-    });
+  if (page.viewportSize().width < 500) {
+    await page.locator(".standing-controls").scrollIntoViewIfNeeded();
+    const stick = page.locator(".standing-joystick");
+    await stick.waitFor({ state: "visible" });
+    const box = await stick.boundingBox();
+    const x = box.x + box.width / 2,
+      y = box.y + box.height / 2;
+    const cdp = await page.context().newCDPSession(page);
     await cdp.send("Input.dispatchTouchEvent", {
       type: "touchStart",
-      touchPoints: [...points.values()],
+      touchPoints: [{ x, y, id: 1 }],
     });
-  };
-  const up = async (key) => {
-    if (!cdp) return page.keyboard.up(key);
-    const ended = points.get(key);
-    points.delete(key);
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [
+        {
+          x: x + (direction === "KeyA" ? -38 : 38),
+          y: y + (vertical === "KeyW" ? -20 : 20),
+          id: 1,
+        },
+      ],
+    });
+    // Hold beyond landing: the player must stay safely on the answer island.
+    await page.waitForTimeout(1500);
     await cdp.send("Input.dispatchTouchEvent", {
       type: "touchEnd",
-      touchPoints: [ended],
+      touchPoints: [],
     });
-  };
+    await page.waitForTimeout(300);
+    await cdp.detach();
+    return;
+  }
+  const down = (key) => page.keyboard.down(key);
+  const up = (key) => page.keyboard.up(key);
   if (warmup) {
     await down(direction);
     await page.waitForTimeout(warmup);
     await up(direction);
   }
-  if (touch) await down("Space");
   await down(direction);
   await down(vertical);
-  if (!touch) await down("Space");
+  await down("Space");
   await page.waitForTimeout(40);
   await up("Space");
   await page.waitForTimeout(diagonalMs - 40);
@@ -122,7 +118,6 @@ async function islandJump(
   await page.waitForTimeout(sideMs);
   await up(direction);
   await page.waitForTimeout(350);
-  if (cdp) await cdp.detach();
 }
 try {
   await register(teacher, "Arena Teacher", "teacher");
@@ -292,26 +287,6 @@ try {
       await Promise.all(
         [one, two, extra].map((p) => p.locator(".standing-controls").waitFor()),
       );
-      await two.locator(".standing-controls").scrollIntoViewIfNeeded();
-      const left = await two.locator(".standing-dpad .ArrowLeft").boundingBox();
-      const cdp = await two.context().newCDPSession(two);
-      await cdp.send("Input.dispatchTouchEvent", {
-        type: "touchStart",
-        touchPoints: [
-          { x: left.x + left.width / 2, y: left.y + left.height / 2, id: 1 },
-        ],
-      });
-      await two.waitForTimeout(180);
-      await cdp.send("Input.dispatchTouchEvent", {
-        type: "touchEnd",
-        touchPoints: [],
-      });
-      await two.waitForTimeout(180);
-      await cdp.detach();
-      assert.ok(
-        motions[2].some((e) => e.players.some((p) => p.motion?.vx < 0)),
-        "Touch control reached the authoritative server",
-      );
       await extra.locator(".pixel-stage").focus();
       await extra.keyboard.down("KeyS");
       await extra.waitForTimeout(300);
@@ -321,6 +296,12 @@ try {
         islandJump(two, "KeyA"),
         islandJump(extra, "KeyA", 0, "KeyS", 480, 400),
       ]);
+      assert.ok(
+        motions[2].some((e) =>
+          e.players.some((p) => p.motion?.airborne && p.motion?.vx < 0),
+        ),
+        "Single-finger joystick hop reached the authoritative server",
+      );
       await one.waitForFunction(
         () =>
           document.querySelector(".standing-selection strong")?.textContent ===

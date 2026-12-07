@@ -132,9 +132,10 @@ class MovementIn(BaseModel):
     type: Literal["move"]
     room_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     question_index: int = Field(ge=0)
-    dx: int = Field(ge=-1, le=1)
-    dy: int = Field(ge=-1, le=1)
+    dx: float = Field(ge=-1, le=1, allow_inf_nan=False)
+    dy: float = Field(ge=-1, le=1, allow_inf_nan=False)
     jump: bool = False
+    assist: bool = False
     seq: int = Field(ge=0, le=2_147_483_647)
 
 

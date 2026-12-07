@@ -40,6 +40,17 @@ class InputMailbox:
             jump_version = (
                 self._version if data.jump else old.jump_version if same else None
             )
+            # A quick assisted flick may end before the next physics tick.
+            # Preserve its takeoff direction together with the queued jump.
+            if (
+                same
+                and old.jump_version is not None
+                and old.data.assist
+                and not data.jump
+            ):
+                data = data.model_copy(
+                    update={"dx": old.data.dx, "dy": old.data.dy, "assist": True}
+                )
             self._pending[user_id] = Input(
                 user_id,
                 source,

@@ -9,6 +9,7 @@ export function sendGameInput(
   dy: number,
   jump: boolean,
   seq: number,
+  assist = false,
 ) {
   if (gameSocket?.readyState === WebSocket.OPEN) {
     gameSocket.send(
@@ -20,6 +21,7 @@ export function sendGameInput(
         dy,
         jump,
         seq,
+        assist,
       }),
     );
     return true;

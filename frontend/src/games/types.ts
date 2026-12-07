@@ -15,6 +15,7 @@ export interface ArenaPlayer {
   hp: number;
   correct_count: number;
   response_ms: number;
+  response_avg_ms?: number | null;
   eliminated_round: number | null;
   rank: number;
   connected: boolean;

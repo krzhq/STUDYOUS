@@ -1,4 +1,4 @@
-"""Authoritative island movement: clients send keys, never coordinates/answers."""
+"""RAM-only walking and automatic island transfers; clients send directions."""
 
 import math
 from datetime import datetime, timedelta
@@ -9,36 +9,39 @@ from ..models import now
 
 WIDTH, HEIGHT = 960, 600
 ISLANDS = [(0.23, 0.28), (0.77, 0.28), (0.23, 0.70), (0.77, 0.70)]
-JUMP_SECONDS = 0.85
-INPUT_TIMEOUT = 1.25  # Allow hosted DB/network latency; key-up still stops immediately.
+JUMP_SECONDS = 0.65
+INPUT_TIMEOUT = 1.25
+WALK_SPEED = 180
 
 
-def hop_target(x, y, dx, dy):
-    """Choose an adjacent island from direction only; clients cannot supply a target."""
-    length = math.hypot(dx, dy)
-    if length < 0.18:
-        return None
-    current = surface(x, y)
-    candidates = []
-    for index, (ix, iy) in enumerate([*ISLANDS, (0.5, 0.5)]):
-        island = index if index < 4 else -1
-        tx, ty = ix * WIDTH, iy * HEIGHT
-        distance = math.hypot(tx - x, ty - y)
-        if island == current or not 1 < distance <= 430:
-            continue
-        alignment = ((tx - x) * dx + (ty - y) * dy) / (distance * length)
-        if alignment >= 0.5:
-            candidates.append((alignment, -distance, tx, ty))
-    return max(candidates)[2:] if candidates else None
+def center(island):
+    x, y = ISLANDS[island] if island >= 0 else (0.5, 0.5)
+    return x * WIDTH, y * HEIGHT
 
 
 def surface(x, y):
-    for index, (ix, iy) in enumerate(ISLANDS):
-        if ((x - ix * WIDTH) / 112) ** 2 + ((y - iy * HEIGHT) / 52) ** 2 <= 1:
-            return index
-    if ((x - WIDTH / 2) / 126) ** 2 + ((y - HEIGHT / 2) / 60) ** 2 <= 1:
-        return -1
+    for island in range(-1, 4):
+        cx, cy = center(island)
+        rx, ry = (126, 60) if island == -1 else (112, 52)
+        if ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1:
+            return island
     return None
+
+
+def edge_target(island, x, y, dx, dy):
+    if island >= 0:
+        return -1  # Answer islands connect ONLY through the shared center.
+    length = math.hypot(dx, dy)
+    if length < 0.05:
+        return None
+    candidates = []
+    for target in range(4):
+        tx, ty = center(target)
+        distance = math.hypot(tx - x, ty - y)
+        alignment = ((tx - x) * dx + (ty - y) * dy) / max(1, distance * length)
+        if alignment > 0.25:
+            candidates.append((distance, target))
+    return min(candidates)[1] if candidates else None
 
 
 def spawn(player, at, round_index):
@@ -51,12 +54,20 @@ def spawn(player, at, round_index):
         "input_at": at.isoformat(),
         "jump_start": None,
         "fall_start": None,
-        "jump_request": False,
         "choice": None,
         "choice_since": None,
         "round": round_index,
         "seq": -1,
     }
+
+
+def land(state, moment):
+    hop = state.pop("hop")
+    state["x"], state["y"] = hop["to"]
+    state["island"] = hop["island"]
+    state["jump_start"] = None
+    state["choice"] = hop["island"] if hop["island"] >= 0 else None
+    state["choice_since"] = moment.isoformat() if state["choice"] is not None else None
 
 
 def simulate_players(room, players):
@@ -74,48 +85,22 @@ def simulate_players(room, players):
         )
         if state.get("round") != room.question_index:
             state = spawn(player, room.question_started, room.question_index)
+        # Old checkpoints cannot resurrect manual jumps or off-map falls.
+        if not state.get("hop") and surface(state["x"], state["y"]) is None:
+            state = spawn(player, at, room.question_index)
+        state["fall_start"] = None
         previous = datetime.fromisoformat(state["time"])
         dt = max(0, min(1.0, (at - previous).total_seconds()))
-        if dt <= 0:
-            continue
         elapsed = 0.0
         while elapsed < dt:
             step = min(0.02, dt - elapsed)
             moment = at - timedelta(seconds=dt - elapsed - step)
             elapsed += step
-            if state.get("fall_start"):
-                if (
-                    moment - datetime.fromisoformat(state["fall_start"])
-                ).total_seconds() >= 1.1:
-                    state = spawn(player, moment, room.question_index)
-                continue
             if (
                 moment - datetime.fromisoformat(state["input_at"])
             ).total_seconds() > INPUT_TIMEOUT:
                 state["dx"] = state["dy"] = 0
-            if (
-                state.pop("jump_request", False)
-                and not state.get("jump_start")
-                and surface(state["x"], state["y"]) is not None
-            ):
-                state["jump_start"] = moment.isoformat()
-                target = (
-                    hop_target(state["x"], state["y"], state["dx"], state["dy"])
-                    if state.get("assist")
-                    else None
-                )
-                if state.get("assist"):
-                    # Flicking away from every reachable island hops in place.
-                    target = target or (state["x"], state["y"])
-                    state["hop"] = {
-                        "from": [state["x"], state["y"]],
-                        "to": list(target),
-                    }
-            dx, dy = state["dx"], state["dy"]
-            length = max(1, math.hypot(dx, dy))
-            speed = 300 if state.get("jump_start") else 180
-            previous_x, previous_y = state["x"], state["y"]
-            if state.get("hop") and state.get("jump_start"):
+            if state.get("hop"):
                 progress = min(
                     1,
                     (
@@ -126,40 +111,36 @@ def simulate_players(room, players):
                 start, target = state["hop"]["from"], state["hop"]["to"]
                 state["x"] = start[0] + (target[0] - start[0]) * progress
                 state["y"] = start[1] + (target[1] - start[1]) * progress
+                if progress >= 1:
+                    land(state, moment)
+                continue
+            state["jump_start"] = None
+            island = surface(state["x"], state["y"])
+            state["island"] = island
+            dx, dy = state["dx"], state["dy"]
+            length = max(1, math.hypot(dx, dy))
+            x = state["x"] + dx / length * WALK_SPEED * step
+            y = state["y"] + dy / length * WALK_SPEED * step
+            if surface(x, y) == island:
+                state["x"], state["y"] = x, y
             else:
-                state["x"] += dx / length * speed * step
-                state["y"] += dy / length * speed * step
-                if (
-                    state.get("assist")
-                    and not state.get("jump_start")
-                    and surface(state["x"], state["y"]) is None
-                ):
-                    state["x"], state["y"] = previous_x, previous_y
-            ground = surface(state["x"], state["y"])
-            if (
-                state.get("jump_start")
-                and (
-                    moment - datetime.fromisoformat(state["jump_start"])
-                ).total_seconds()
-                >= JUMP_SECONDS
-            ):
-                state["jump_start"] = None
-                state.pop("hop", None)
-            if not state.get("jump_start") and ground is None:
-                state["fall_start"] = moment.isoformat()
-            choice = (
-                ground
-                if ground is not None
-                and ground >= 0
-                and not state.get("jump_start")
-                and not state.get("fall_start")
-                else None
-            )
+                target = edge_target(island, state["x"], state["y"], dx, dy)
+                if target is not None:
+                    state["jump_start"] = moment.isoformat()
+                    state["hop"] = {
+                        "from": [state["x"], state["y"]],
+                        "to": list(center(target)),
+                        "island": target,
+                    }
+            choice = island if island is not None and island >= 0 else None
             if choice != state.get("choice"):
                 state["choice_since"] = (
                     moment.isoformat() if choice is not None else None
                 )
             state["choice"] = choice
+        # Transfers committed before the signal cannot count as midair misses.
+        if at >= deadline and state.get("hop"):
+            land(state, deadline)
         state["time"] = at.isoformat()
         player.motion = state
     return True
@@ -183,15 +164,15 @@ def apply_controls(room, player, data, source, *, received_at=None):
         input_at=(received_at or now()).isoformat(),
         seq=data.seq,
         source=source,
-        assist=data.assist,
     )
-    state["jump_request"] = bool(state.get("jump_request") or data.jump)
+    # Legacy jump/assist fields are ignored, including forged Space requests.
     player.motion = state
 
 
 def render_motion(player, at=None):
     state = player.motion or {}
     at = at or now()
+    hop = state.get("hop")
     progress = (
         max(
             0,
@@ -201,40 +182,28 @@ def render_motion(player, at=None):
                 / JUMP_SECONDS,
             ),
         )
-        if state.get("jump_start")
+        if hop
         else 0
     )
     length = max(1, math.hypot(state.get("dx", 0), state.get("dy", 0)))
-    speed = 300 if state.get("jump_start") else 180
     moving = (
-        not state.get("fall_start")
-        and state.get("input_at")
+        state.get("input_at")
         and (at - datetime.fromisoformat(state["input_at"])).total_seconds()
         <= INPUT_TIMEOUT
     )
-    hop = state.get("hop") if state.get("jump_start") else None
     return {
-        "airborne": bool(state.get("jump_start")),
-        "height": 4 * 80 * progress * (1 - progress),
-        "falling": bool(state.get("fall_start")),
-        "fall_progress": min(
-            1,
-            max(
-                0,
-                (at - datetime.fromisoformat(state["fall_start"])).total_seconds()
-                / 0.9,
-            ),
-        )
-        if state.get("fall_start")
-        else 0,
+        "airborne": bool(hop),
+        "height": 4 * 65 * progress * (1 - progress),
+        "falling": False,
+        "fall_progress": 0,
         "vx": (hop["to"][0] - hop["from"][0]) / JUMP_SECONDS
         if hop
-        else state.get("dx", 0) / length * speed
+        else state.get("dx", 0) / length * WALK_SPEED
         if moving
         else 0,
         "vy": (hop["to"][1] - hop["from"][1]) / JUMP_SECONDS
         if hop
-        else state.get("dy", 0) / length * speed
+        else state.get("dy", 0) / length * WALK_SPEED
         if moving
         else 0,
     }

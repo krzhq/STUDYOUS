@@ -164,6 +164,209 @@
   background: var(--paper);
   overflow: auto;
 }
+.game-portal-full {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  height: var(--game-height, 100dvh);
+  background: var(--paper);
+}
+.pixel-room.is-game-full {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(240px, 28vw, 360px);
+  grid-template-rows: auto minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  padding: max(8px, env(safe-area-inset-top))
+    max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom))
+    max(8px, env(safe-area-inset-left));
+  gap: 10px;
+  overflow: hidden;
+  background: var(--paper);
+}
+.is-game-full > .room-header,
+.is-game-full > .pixel-roster,
+.is-game-full > .pixel-chat {
+  display: none;
+}
+.is-game-full > .pixel-question {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  margin: 0;
+  max-height: 20dvh;
+  overflow: auto;
+}
+.is-game-full .pixel-question h1 {
+  font-size: clamp(1rem, 2.3vw, 1.75rem);
+}
+.is-game-full .pixel-question .question-progress {
+  margin-bottom: 8px;
+}
+.is-game-full > .pixel-game-shell {
+  grid-column: 1;
+  grid-row: 2;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.is-game-full .pixel-toolbar {
+  flex: 0 0 42px;
+}
+.is-game-full .pixel-stage {
+  flex: 1;
+  min-height: 0;
+  aspect-ratio: auto;
+}
+.is-game-full > .pixel-answer-panel,
+.is-game-full > .pixel-lobby {
+  grid-column: 2;
+  grid-row: 2;
+  min-height: 0;
+  padding: 10px;
+  margin: 0;
+  overflow: auto;
+}
+.is-game-full .pixel-lobby {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 16px;
+}
+.is-game-full .pixel-lobby h1 {
+  font-size: 2.5rem;
+}
+.is-game-full .pixel-lobby h2 {
+  font-size: 1.25rem;
+}
+.is-game-full .answer-grid,
+.is-game-full .standing-answers {
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+.is-game-full .answer-option {
+  min-height: 58px;
+  padding: 12px;
+}
+.is-game-full .answer-option strong {
+  font-size: 0.95rem;
+}
+.is-game-full .standing-answers > div {
+  padding: 8px;
+  font-size: 0.8rem;
+}
+.is-game-full .standing-controls {
+  margin: 4px 0 8px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.is-game-full .question-explanation {
+  margin-top: 8px;
+  padding: 10px;
+}
+.is-game-full .question-explanation p {
+  font-size: 0.85rem;
+}
+.is-game-full > .pixel-connection {
+  position: absolute;
+  top: 0;
+  left: 20%;
+  z-index: 5;
+}
+.pixel-room.is-game-full.is-finished {
+  grid-template-columns: 1fr;
+  grid-template-rows: minmax(0, 1fr);
+}
+.is-game-full.is-finished > .pixel-game-shell {
+  grid-row: 1;
+  overflow: auto;
+}
+@media (max-width: 720px) and (orientation: portrait) {
+  .pixel-room .pixel-stage {
+    aspect-ratio: 1 / 1;
+  }
+  .pixel-room .pixel-question {
+    margin: 16px 0;
+  }
+  .pixel-room .pixel-question h1 {
+    font-size: 1.2rem;
+  }
+  .pixel-room .standing-answers {
+    grid-template-columns: 1fr 1fr;
+  }
+  .pixel-room .standing-answers > div {
+    padding: 8px;
+    gap: 7px;
+    font-size: 0.8rem;
+  }
+  .pixel-room .pixel-answer-panel .answer-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .pixel-room.is-game-full {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+  .pixel-room.is-game-full > .pixel-question {
+    margin: 0;
+    max-height: 19dvh;
+  }
+  .pixel-room.is-game-full > .pixel-answer-panel,
+  .pixel-room.is-game-full > .pixel-lobby {
+    grid-column: 1;
+    grid-row: 3;
+    max-height: 37dvh;
+    padding: 2px 4px;
+  }
+  .pixel-room.is-game-full .pixel-stage {
+    aspect-ratio: auto;
+  }
+  .pixel-room.is-game-full .answer-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .pixel-room.is-game-full .standing-answers {
+    grid-template-columns: 1fr 1fr;
+    margin-top: 6px;
+  }
+  .pixel-room.is-game-full .standing-touch-controls {
+    gap: 14px;
+  }
+  .pixel-room.is-game-full .answer-option {
+    padding: 9px;
+    min-height: 58px;
+  }
+  .pixel-room.is-game-full .answer-note {
+    margin: 5px 0;
+  }
+  .pixel-room.is-game-full.is-finished {
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  .pixel-room.is-game-full {
+    grid-template-columns: minmax(0, 1fr) clamp(220px, 32vw, 300px);
+  }
+  .pixel-room.is-game-full .pixel-question h1 {
+    font-size: 1rem;
+  }
+  .pixel-room.is-game-full .standing-joystick {
+    width: 90px;
+    height: 90px;
+    flex-basis: 90px;
+  }
+  .pixel-room.is-game-full .joystick-knob {
+    inset: 24px;
+  }
+  .pixel-room.is-game-full .joystick-guide {
+    inset: 4px;
+    line-height: 39px;
+  }
+  .pixel-room.is-game-full .standing-answers {
+    grid-template-columns: 1fr 1fr;
+  }
+  .pixel-room.is-game-full .standing-touch-action p {
+    font-size: 0.65rem;
+  }
+}
 .pixel-lobby {
   display: grid;
   grid-template-columns: 1fr 1fr;

@@ -1,4 +1,5 @@
 import math
+from fractions import Fraction
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -28,7 +29,13 @@ def member_room(db, room_id, user, host=False, lock=False):
 
 def ranking_key(room, player):
     if room.mode == "spike":
-        return (-player.health_units, -player.correct_count, player.response_ms)
+        # HP first; equal-HP/correct players are ordered by measured server
+        # response time. Exact fractions avoid rounded-average ties.
+        return (
+            -player.health_units,
+            -player.correct_count,
+            Fraction(player.response_ms, max(1, player.correct_count)),
+        )
     if room.mode == "standing":
         return (
             -int(player.alive),
@@ -103,6 +110,9 @@ def build_views(room, user_ids, rows, answers, messages, host, title):
                 "health_max": len(room.questions),
                 "correct_count": p.correct_count,
                 "response_ms": p.response_ms,
+                "response_avg_ms": p.response_ms / p.correct_count
+                if p.correct_count
+                else None,
                 "eliminated_round": p.eliminated_round,
                 "rank": ranks[p.user_id],
                 "connected": bool(hub.connections.get(p.user_id)),

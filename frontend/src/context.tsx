@@ -6,7 +6,7 @@ import {
   ReactNode,
   useCallback,
 } from "react";
-import { api, post, refresh, setToken, connectEvents, ApiError } from "./api";
+import { api, post, refresh, setToken, setSession, connectEvents, ApiError } from "./api";
 import { useI18n } from "./i18n";
 import type { CharacterConfig } from "./characters/types";
 export interface User {
@@ -96,11 +96,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setInvitations(await api("/invitations"));
   }, []);
   useEffect(() => {
-    refresh()
-      .then(commitUser)
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, []);
+    let active = true, running = false, failures = 0;
+    let retry: ReturnType<typeof setTimeout>;
+    const restore = async () => {
+      if (!active || running || document.hidden) return;
+      running = true;
+      try {
+        const next = await refresh();
+        if (active) { commitUser(next); setLoading(false); failures = 0; }
+      } catch {
+        // Sleeping Render, offline mode and interrupted responses must not
+        // turn a recoverable session into the logged-out screen.
+        if (active) retry = setTimeout(restore, Math.min(15000, 1000 * 2 ** Math.min(failures++, 4)));
+      } finally { running = false; }
+    };
+    const resume = () => { clearTimeout(retry); void restore(); };
+    void restore();
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("online", resume);
+    window.addEventListener("pageshow", resume);
+    return () => {
+      active = false;
+      clearTimeout(retry);
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("online", resume);
+      window.removeEventListener("pageshow", resume);
+    };
+  }, [commitUser]);
   useEffect(() => {
     if (!notice) return;
     const id = setTimeout(() => setNotice(""), 5000);
@@ -108,8 +130,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [notice]);
   useEffect(() => {
     const handler = () => setUser(null);
+    const otherTab = (e: StorageEvent) => {
+      if (e.key === "studyous:logout") { setToken(""); setUser(null); }
+    };
     window.addEventListener("signed-out", handler);
-    return () => window.removeEventListener("signed-out", handler);
+    window.addEventListener("storage", otherTab);
+    return () => { window.removeEventListener("signed-out", handler); window.removeEventListener("storage", otherTab); };
   }, []);
   useEffect(() => {
     if (!user) {
@@ -152,6 +178,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     await post("/auth/logout");
     setToken("");
     setUser(null);
+    try { localStorage.setItem("studyous:logout", String(Date.now())); } catch { /* Private mode may disable storage. */ }
   };
   return (
     <AuthContext.Provider
@@ -227,7 +254,7 @@ function AuthModal({
             : {}),
         },
       );
-      setToken(result.access_token);
+      setSession(result);
       onSuccess(result.user);
       onClose();
     } catch (e) {

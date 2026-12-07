@@ -77,7 +77,24 @@ export default function PixelStage({
       banner: false,
       fps: { target: 60, min: 20 },
     });
+    const resize = () => {
+      const box = parent.current?.getBoundingClientRect();
+      if (!box || !box.width || !box.height) return;
+      const height = Math.max(
+        440,
+        Math.min(1400, (W * box.height) / box.width),
+      );
+      if (Math.abs(game.scale.gameSize.height - height) > 1) {
+        game.scale.setGameSize(W, height);
+        battle.resizeWorld(height);
+      }
+      game.scale.refresh();
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(parent.current);
+    resize();
     return () => {
+      observer.disconnect();
       scene.current = null;
       game.destroy(true);
     };
@@ -105,6 +122,53 @@ export default function PixelStage({
 }
 
 class BattleScene extends Phaser.Scene {
+  worldHeight = H;
+  actorScale() {
+    return this.worldHeight > 760
+      ? this.state().players.length > 12
+        ? 1.1
+        : 1.45
+      : 1;
+  }
+  resizeWorld(height: number) {
+    this.worldHeight = height;
+    if (!this.ready) return;
+    (this.children.getByName("battle-background") as Phaser.GameObjects.Image)
+      ?.setPosition(W / 2, height / 2)
+      .setDisplaySize(W, height);
+    this.teacher?.setPosition(W / 2, height / 2 - 30).setDepth(height / 2);
+    (
+      this.children.getByName("host-label") as Phaser.GameObjects.Text
+    )?.setPosition(W / 2, height / 2 - 105);
+    (
+      this.children.getByName("host-shadow") as Phaser.GameObjects.Ellipse
+    )?.setPosition(W / 2, height / 2 + 20);
+    this.common?.setPosition(W / 2, height / 2);
+    this.teacher?.setDisplaySize(
+      height > 760 ? 112 : 86,
+      height > 760 ? 140 : 107.5,
+    );
+    this.actors.forEach((a) => {
+      a.root.setScale(this.actorScale());
+      a.label.setFontSize(height > 760 ? 20 : 16);
+      a.hp.setFontSize(height > 760 ? 16 : 11);
+    });
+    this.islands.forEach((island, i) => {
+      const y = height * [0.28, 0.28, 0.7, 0.7][i];
+      island.setPosition(W * [0.23, 0.77, 0.23, 0.77][i], y);
+      this.islandLabels[i]
+        .setPosition(island.x, y - 65)
+        .setFontSize(height > 760 ? 38 : 24)
+        .setText(
+          String.fromCharCode(65 + i) +
+            (height > 760 || !this.state().question
+              ? ""
+              : " · " + this.state().question!.options[i]),
+        );
+    });
+    this.sync(true);
+  }
+
   heroCanvas?: HTMLCanvasElement;
   compiled = new Map<string, number>();
   compiling = new Map<string, Promise<void>>();
@@ -123,9 +187,7 @@ class BattleScene extends Phaser.Scene {
   effectObjects: Phaser.GameObjects.GameObject[] = [];
   reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   keys = new Set<string>();
-  jumpQueued = false;
   touchAxes = { dx: 0, dy: 0 };
-  touchJumpAim?: { dx: number; dy: number };
   touchAssist = false;
   inputSeq = 0;
   lastInput = 0;
@@ -162,16 +224,13 @@ class BattleScene extends Phaser.Scene {
     e.preventDefault();
     this.touchAssist = false;
     this.keys.add(e.code);
-    if (e.code === "Space" && !e.repeat) this.jumpQueued = true;
   };
   keyUp = (e: KeyboardEvent) => {
     this.keys.delete(e.code);
   };
   blur = () => {
     this.keys.clear();
-    this.jumpQueued = false;
     this.touchAxes = { dx: 0, dy: 0 };
-    this.touchJumpAim = undefined;
   };
   focusInput = (e: Event) => {
     if (
@@ -187,15 +246,10 @@ class BattleScene extends Phaser.Scene {
     if (typeof d.dx === "number" && typeof d.dy === "number") {
       this.touchAssist = true;
       this.touchAxes = { dx: d.dx, dy: d.dy };
-      if (d.jump) {
-        this.jumpQueued = true;
-        this.touchJumpAim = { ...this.touchAxes };
-      }
       return;
     }
     if (d.pressed) {
       this.keys.add(d.code);
-      if (d.code === "Space") this.jumpQueued = true;
     } else this.keys.delete(d.code);
   };
   constructor(
@@ -289,29 +343,37 @@ class BattleScene extends Phaser.Scene {
     }
     const r = this.state();
     this.add
-      .image(W / 2, H / 2, r.mode === "spike" ? "arena" : "sky")
-      .setDisplaySize(W, H)
+      .image(W / 2, this.worldHeight / 2, r.mode === "spike" ? "arena" : "sky")
+      .setName("battle-background")
+      .setDisplaySize(W, this.worldHeight)
       .setDepth(-20);
     if (r.mode === "spike") {
-      this.add.ellipse(W / 2, H / 2 + 20, 52, 16, 0x081815, 0.4).setDepth(-1);
+      this.add
+        .ellipse(W / 2, this.worldHeight / 2 + 20, 52, 16, 0x081815, 0.4)
+        .setName("host-shadow")
+        .setDepth(-1);
       this.teacher = this.add
-        .sprite(W / 2, H / 2 - 30, "characters", 0)
-        .setDisplaySize(86, 107.5)
+        .sprite(W / 2, this.worldHeight / 2 - 30, "characters", 0)
+        .setDisplaySize(
+          this.worldHeight > 760 ? 112 : 86,
+          this.worldHeight > 760 ? 140 : 107.5,
+        )
         .play("idle-0");
       this.add
-        .text(W / 2, H / 2 - 105, r.host.name, {
+        .text(W / 2, this.worldHeight / 2 - 105, r.host.name, {
           fontFamily: "Inter, sans-serif",
           fontSize: "17px",
           color: "#fff7db",
           stroke: "#1b2922",
           strokeThickness: 5,
         })
+        .setName("host-label")
         .setOrigin(0.5)
         .setDepth(10);
-      this.teacher.setDepth(H / 2);
+      this.teacher.setDepth(this.worldHeight / 2);
     } else {
       this.common = this.add
-        .image(W * 0.5, H * 0.5, "islands", 0)
+        .image(W * 0.5, this.worldHeight * 0.5, "islands", 0)
         .setDisplaySize(310, 310)
         .setOrigin(0.5, 0.43)
         .setDepth(0);
@@ -323,22 +385,27 @@ class BattleScene extends Phaser.Scene {
       ].forEach(([x, y], i) => {
         this.islands.push(
           this.add
-            .image(W * x, H * y, "islands", i)
+            .image(W * x, this.worldHeight * y, "islands", i)
             .setDisplaySize(274, 274)
             .setOrigin(0.5, 0.43)
             .setDepth(0),
         );
         this.islandLabels.push(
           this.add
-            .text(W * x, H * y - 65, String.fromCharCode(65 + i), {
-              fontFamily: "Inter, sans-serif",
-              fontSize: "17px",
-              align: "center",
-              wordWrap: { width: 220, useAdvancedWrap: true },
-              color: "#f6f9e8",
-              backgroundColor: "#263e37",
-              padding: { x: 10, y: 5 },
-            })
+            .text(
+              W * x,
+              this.worldHeight * y - 65,
+              String.fromCharCode(65 + i),
+              {
+                fontFamily: "Inter, sans-serif",
+                fontSize: "17px",
+                align: "center",
+                wordWrap: { width: 220, useAdvancedWrap: true },
+                color: "#f6f9e8",
+                backgroundColor: "#263e37",
+                padding: { x: 10, y: 5 },
+              },
+            )
             .setOrigin(0.5, 1)
             .setDepth(900),
         );
@@ -373,7 +440,7 @@ class BattleScene extends Phaser.Scene {
     const label = this.add
       .text(0, -102, p.name.slice(0, 22), {
         fontFamily: "Inter, sans-serif",
-        fontSize: "16px",
+        fontSize: this.worldHeight > 760 ? "20px" : "16px",
         color: p.id === this.ownId ? "#ffeda3" : "#ffffff",
         stroke: "#17271f",
         strokeThickness: 5,
@@ -384,7 +451,7 @@ class BattleScene extends Phaser.Scene {
     const hp = this.add
       .text(0, -74, "", {
         fontFamily: "Inter, sans-serif",
-        fontSize: "11px",
+        fontSize: this.worldHeight > 760 ? "16px" : "11px",
         color: "#edf8df",
         stroke: "#17271f",
         strokeThickness: 3,
@@ -398,6 +465,7 @@ class BattleScene extends Phaser.Scene {
       bar,
       hp,
     ]);
+    root.setScale(this.actorScale());
     const actor: Actor = {
       root,
       sprite,
@@ -429,20 +497,23 @@ class BattleScene extends Phaser.Scene {
         island
           .setPosition(
             W * [0.23, 0.77, 0.23, 0.77][i],
-            H * [0.28, 0.28, 0.7, 0.7][i],
+            this.worldHeight * [0.28, 0.28, 0.7, 0.7][i],
           )
           .setDisplaySize(274, 274)
           .setAlpha(1)
           .setAngle(0);
         island.clearTint();
         this.islandLabels[i]
+          .setFontSize(this.worldHeight > 760 ? 38 : 24)
           .setAlpha(1)
           .setText(
             String.fromCharCode(65 + i) +
-              (r.question ? " · " + r.question.options[i] : ""),
+              (r.question && this.worldHeight <= 760
+                ? " · " + r.question.options[i]
+                : ""),
           );
       });
-      this.common?.setPosition(W * 0.5, H * 0.5).setAlpha(1);
+      this.common?.setPosition(W * 0.5, this.worldHeight * 0.5).setAlpha(1);
       if (!initial && r.status === "question") this.audio.play("next");
     }
     const inLobby = r.status === "lobby";
@@ -456,7 +527,7 @@ class BattleScene extends Phaser.Scene {
       if (!this.compiled.has(p.id)) return;
       const a = this.actors.get(p.id) || this.makeActor(p);
       if (newRound) {
-        a.root.setAlpha(1).setScale(1);
+        a.root.setAlpha(1).setScale(this.actorScale());
         a.sprite.setAngle(0).clearTint();
         a.guard.clear();
         a.choice = null;
@@ -464,7 +535,7 @@ class BattleScene extends Phaser.Scene {
         a.sprite.play("idle-" + p.skin, true);
       }
       a.label.setText(p.name.slice(0, 22));
-      a.root.setDepth(Math.round(p.position.y * H) + 10);
+      a.root.setDepth(Math.round(p.position.y * this.worldHeight) + 10);
       const currentOutcome = r.round_outcome.players?.[p.id],
         visible = p.alive || p.eliminated_round === r.question_index;
       a.root.setVisible(inLobby || visible || r.status === "finished");
@@ -473,7 +544,7 @@ class BattleScene extends Phaser.Scene {
         const top = index < 3;
         a.root
           .setVisible(top)
-          .setPosition(W / 2 + (index - 1) * 150, H * 0.56)
+          .setPosition(W / 2 + (index - 1) * 150, this.worldHeight * 0.56)
           .setScale(index === 0 ? 1.35 : 1.1)
           .setAlpha(1);
         a.sprite.play("win-" + p.skin, true);
@@ -489,7 +560,9 @@ class BattleScene extends Phaser.Scene {
               Math.max(0, (serverTime(r) - Date.parse(r.server_now)) / 1000),
             );
           const x = p.position.x * W + (m?.vx || 0) * lag,
-            y = p.position.y * H + (m?.vy || 0) * lag;
+            y =
+              p.position.y * this.worldHeight +
+              ((m?.vy || 0) * lag * this.worldHeight) / H;
           const fall = m?.fall_progress || 0;
           if (newRound || initial || (a.falling && !m?.falling))
             a.root.setPosition(x, y);
@@ -500,7 +573,7 @@ class BattleScene extends Phaser.Scene {
             );
           a.root
             .setAlpha(m?.falling ? 1 - fall : 1)
-            .setScale(m?.falling ? 1 - 0.75 * fall : 1);
+            .setScale(this.actorScale() * (m?.falling ? 1 - 0.75 * fall : 1));
           if (m?.falling) a.root.y = y + 300 * fall * fall;
           a.lift =
             newRound || initial
@@ -517,9 +590,15 @@ class BattleScene extends Phaser.Scene {
           a.jumping = m?.airborne;
           a.falling = m?.falling;
           a.choice = p.choice;
-        } else if (newRound || initial)
-          a.root.setPosition(p.position.x * W, p.position.y * H);
-      } else a.root.setPosition(p.position.x * W, p.position.y * H);
+        } else if (newRound || initial || this.lastStatus !== r.status) {
+          a.root.setPosition(p.position.x * W, p.position.y * this.worldHeight);
+          a.sprite.setY(0);
+          a.lift = 0;
+          a.jumping = false;
+          a.shadow.setScale(1);
+        }
+      } else
+        a.root.setPosition(p.position.x * W, p.position.y * this.worldHeight);
       a.bar.clear();
       if (r.mode === "spike") {
         a.hp.setVisible(true).setText(`${Math.round(p.hp * 100) / 100} HP`);
@@ -617,7 +696,7 @@ class BattleScene extends Phaser.Scene {
           thorn = this.add
             .image(
               W / 2 + Math.cos(angle) * 420 * travel,
-              H / 2 + Math.sin(angle) * 275 * travel,
+              this.worldHeight / 2 + Math.sin(angle) * 275 * travel,
               "thorn",
             )
             .setRotation(angle)
@@ -626,7 +705,7 @@ class BattleScene extends Phaser.Scene {
         this.tweens.add({
           targets: thorn,
           x: W / 2 + Math.cos(angle) * 420,
-          y: H / 2 + Math.sin(angle) * 275,
+          y: this.worldHeight / 2 + Math.sin(angle) * 275,
           alpha: { from: 1, to: 0.2 },
           duration: Math.max(1, 950 * (1 - travel)),
           delay: Math.max(0, 120 - elapsed),
@@ -643,11 +722,11 @@ class BattleScene extends Phaser.Scene {
       if (this.common) {
         const progress = Phaser.Math.Clamp((elapsed - 200) / 1200, 0, 1);
         this.common
-          .setY(H * 0.5 + 230 * progress * progress * progress)
+          .setY(this.worldHeight * 0.5 + 230 * progress * progress * progress)
           .setAlpha(1 - progress);
         this.tweens.add({
           targets: this.common,
-          y: H * 0.5 + 230,
+          y: this.worldHeight * 0.5 + 230,
           alpha: 0,
           duration: Math.max(1, 1200 * (1 - progress)),
           ease: "Cubic.easeIn",
@@ -656,7 +735,7 @@ class BattleScene extends Phaser.Scene {
       }
       this.islands.forEach((island, i) => {
         if (i !== r.round_outcome.correct) {
-          const startY = H * [0.28, 0.28, 0.7, 0.7][i],
+          const startY = this.worldHeight * [0.28, 0.28, 0.7, 0.7][i],
             duration = this.reduced ? 250 : 1200;
           const progress = Phaser.Math.Clamp((elapsed - 200) / duration, 0, 1);
           island
@@ -696,7 +775,7 @@ class BattleScene extends Phaser.Scene {
           if (animate) {
             this.burst(a.root.x, a.root.y - 25, 0xb7f0c9);
             const dx = W / 2 - a.root.x,
-              dy = H / 2 - a.root.y,
+              dy = this.worldHeight / 2 - a.root.y,
               reflection = this.add
                 .image(a.root.x, a.root.y, "thorn")
                 .setTint(0xfaffcc)
@@ -706,7 +785,7 @@ class BattleScene extends Phaser.Scene {
             this.tweens.add({
               targets: reflection,
               x: W / 2,
-              y: H / 2,
+              y: this.worldHeight / 2,
               alpha: 0,
               duration: 550,
               onComplete: () => reflection.destroy(),
@@ -739,9 +818,12 @@ class BattleScene extends Phaser.Scene {
             : 420;
           const duration = this.reduced ? 200 : 1100,
             progress = Phaser.Math.Clamp((elapsed - 420) / duration, 0, 1);
-          const targetY = p.position.y * H + 330;
+          const targetY = p.position.y * this.worldHeight + 330;
           a.root
-            .setY(p.position.y * H + 330 * progress * progress * progress)
+            .setY(
+              p.position.y * this.worldHeight +
+                330 * progress * progress * progress,
+            )
             .setAlpha(1 - progress)
             .setScale(1 - 0.75 * progress);
           this.burst(a.root.x, a.root.y, 0xd6f4e9);
@@ -781,7 +863,7 @@ class BattleScene extends Phaser.Scene {
       this.effectObjects.push(particle);
       this.tweens.add({
         targets: particle,
-        y: H + 30,
+        y: this.worldHeight + 30,
         x: particle.x + Math.sin(i) * 90,
         angle: 180,
         duration: 2800 + (i % 5) * 160,
@@ -799,24 +881,18 @@ class BattleScene extends Phaser.Scene {
         right = this.keys.has("KeyD") || this.keys.has("ArrowRight");
       const up = this.keys.has("KeyW") || this.keys.has("ArrowUp"),
         down = this.keys.has("KeyS") || this.keys.has("ArrowDown");
-      const sent = sendGameInput(
+      sendGameInput(
         r.id,
         r.question_index,
+        this.touchAssist ? this.touchAxes.dx : Number(right) - Number(left),
         this.touchAssist
-          ? (this.touchJumpAim || this.touchAxes).dx
-          : Number(right) - Number(left),
-        this.touchAssist
-          ? (this.touchJumpAim || this.touchAxes).dy
+          ? (this.touchAxes.dy * H) / this.worldHeight
           : Number(down) - Number(up),
-        this.jumpQueued,
+        false,
         this.inputSeq++,
         this.touchAssist,
       );
       this.lastInput = time;
-      if (sent) {
-        this.jumpQueued = false;
-        this.touchJumpAim = undefined;
-      }
     }
     this.actors.forEach((a) => {
       if (a.sprite.anims.currentAnim?.key.startsWith("idle") && !this.reduced)

@@ -1,6 +1,8 @@
 import { apiUrl, websocketUrl } from "./endpoints";
 
 let token = "";
+let tokenVersion = 0;
+let sessionUser: any = null;
 let gameSocket: WebSocket | null = null;
 export function sendGameInput(
   room_id: string,
@@ -31,6 +33,12 @@ export function sendGameInput(
 let refreshing: Promise<any> | null = null;
 export function setToken(value: string) {
   token = value;
+  tokenVersion++;
+  if (!value) sessionUser = null;
+}
+export function setSession(data: { access_token: string; user: any }) {
+  sessionUser = data.user;
+  setToken(data.access_token);
 }
 export class ApiError extends Error {
   constructor(
@@ -41,21 +49,26 @@ export class ApiError extends Error {
   }
 }
 export async function refresh() {
+  const version = tokenVersion;
   const request = () =>
     fetch(apiUrl("/auth/refresh"), {
       method: "POST",
       credentials: "include",
+      cache: "no-store",
     }).then(async (r) => {
+      if (version !== tokenVersion) return sessionUser;
       if (!r.ok) {
         if (r.status === 401) {
-          token = "";
+          setToken("");
           return null;
         }
         // A temporary backend/DB outage is not an invalid refresh credential.
         throw new ApiError("connection_error", r.status);
       }
       const data = await r.json();
+      if (version !== tokenVersion) return sessionUser;
       token = data.access_token;
+      sessionUser = data.user;
       return data.user;
     });
   if (!refreshing)
@@ -117,42 +130,73 @@ export const post = (path: string, body?: unknown) =>
 export function connectEvents(onEvent: (data: any) => void) {
   let ws: WebSocket | undefined,
     stopped = false,
+    connecting = false,
     timer: ReturnType<typeof setTimeout>,
+    watchdog: ReturnType<typeof setTimeout>,
     heartbeat: ReturnType<typeof setInterval>;
   async function connect() {
+    if (stopped || connecting || ws) return;
+    connecting = true;
     try {
       const { ticket } = await post("/auth/socket-ticket");
       if (stopped) return;
-      ws = new WebSocket(websocketUrl(ticket));
-      ws.onmessage = (e) => onEvent(JSON.parse(e.data));
-      ws.onopen = () => {
-        gameSocket = ws || null;
+      const socket = new WebSocket(websocketUrl(ticket));
+      ws = socket;
+      socket.onmessage = (e) => {
+        clearTimeout(watchdog);
+        onEvent(JSON.parse(e.data));
+      };
+      socket.onopen = () => {
+        if (stopped || ws !== socket) { socket.close(); return; }
+        gameSocket = socket;
         window.dispatchEvent(
           new CustomEvent("socket-state", { detail: { connected: true } }),
         );
         heartbeat = setInterval(() => {
-          if (ws?.readyState === 1) ws.send("ping");
+          if (socket.readyState === 1) socket.send("ping");
         }, 20000);
       };
-      ws.onclose = () => {
-        if (gameSocket === ws) gameSocket = null;
+      socket.onclose = () => {
+        if (gameSocket === socket) gameSocket = null;
+        if (ws !== socket) return;
+        ws = undefined;
         if (!stopped)
           window.dispatchEvent(
             new CustomEvent("socket-state", { detail: { connected: false } }),
           );
         clearInterval(heartbeat);
+        clearTimeout(watchdog);
         if (!stopped) timer = setTimeout(connect, 2500);
       };
-      ws.onerror = () => ws?.close();
+      socket.onerror = () => socket.close();
     } catch {
       if (!stopped) timer = setTimeout(connect, 5000);
+    } finally {
+      connecting = false;
     }
   }
+  const resume = () => {
+    clearTimeout(watchdog);
+    if (document.hidden || stopped) return;
+    clearTimeout(timer);
+    if (ws?.readyState === WebSocket.OPEN) {
+      const socket = ws;
+      socket.send("ping");
+      watchdog = setTimeout(() => { if (ws === socket) socket.close(); }, 7000);
+    } else if (!ws) void connect();
+  };
+  document.addEventListener("visibilitychange", resume);
+  window.addEventListener("online", resume);
+  window.addEventListener("pageshow", resume);
   connect();
   return () => {
     stopped = true;
     clearTimeout(timer);
     clearInterval(heartbeat);
+    clearTimeout(watchdog);
+    document.removeEventListener("visibilitychange", resume);
+    window.removeEventListener("online", resume);
+    window.removeEventListener("pageshow", resume);
     ws?.close();
     if (gameSocket === ws) gameSocket = null;
   };

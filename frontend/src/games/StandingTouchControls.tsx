@@ -5,13 +5,11 @@ import { useI18n } from "../i18n";
 export function StandingTouchControls({ roomId }: { roomId: string }) {
   const { t } = useI18n();
   const pointer = useRef<number | null>(null);
-  const launched = useRef(false);
-  const axes = useRef({ dx: 0, dy: 0 });
   const [knob, setKnob] = useState({ x: 0, y: 0 });
-  const send = (dx: number, dy: number, jump = false) => {
+  const send = (dx: number, dy: number) => {
     window.dispatchEvent(
       new CustomEvent("standing-control", {
-        detail: { roomId, dx, dy, jump, assist: true },
+        detail: { roomId, dx, dy },
       }),
     );
   };
@@ -25,16 +23,11 @@ export function StandingTouchControls({ roomId }: { roomId: string }) {
     const scale = Math.max(1, length);
     const dx = length < 0.18 ? 0 : x / scale;
     const dy = length < 0.18 ? 0 : y / scale;
-    axes.current = { dx, dy };
     setKnob({ x: dx * 32, y: dy * 32 });
-    const jump = !launched.current && length >= 0.55;
-    if (jump) launched.current = true;
-    send(dx, dy, jump);
+    send(dx, dy);
   };
   const release = () => {
     pointer.current = null;
-    launched.current = false;
-    axes.current = { dx: 0, dy: 0 };
     setKnob({ x: 0, y: 0 });
     send(0, 0);
   };
@@ -62,7 +55,6 @@ export function StandingTouchControls({ roomId }: { roomId: string }) {
         onPointerDown={(e) => {
           if (pointer.current !== null) return;
           pointer.current = e.pointerId;
-          launched.current = false;
           e.currentTarget.setPointerCapture(e.pointerId);
           move(e);
         }}
@@ -86,18 +78,6 @@ export function StandingTouchControls({ roomId }: { roomId: string }) {
         />
       </div>
       <div className="standing-touch-action">
-        <button
-          type="button"
-          className="standing-touch-jump"
-          onPointerDown={(e) => {
-            e.preventDefault();
-            e.currentTarget.setPointerCapture(e.pointerId);
-            send(axes.current.dx, axes.current.dy, true);
-          }}
-        >
-          <span aria-hidden="true">↗</span>
-          {t("jump")}
-        </button>
         <p>{t("standingTouchControls")}</p>
       </div>
     </div>

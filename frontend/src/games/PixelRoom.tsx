@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { createPortal } from "react-dom";
+import { useGameFullscreen } from "./useGameFullscreen";
 import {
   Play,
   Plus,
@@ -157,6 +159,12 @@ export function Podium({ room }: { room: ArenaRoom }) {
                   </>
                 )}
               </span>
+              {room.mode === "spike" && p.response_avg_ms != null && (
+                <small className="podium-speed">
+                  {t("averageResponse")}:{" "}
+                  {(p.response_avg_ms / 1000).toFixed(2)} {t("secondsShort")}
+                </small>
+              )}
             </div>
           </motion.div>
         ))}
@@ -213,10 +221,9 @@ export function PixelRoom({
     [message, setMessage] = useState(""),
     [sending, setSending] = useState(false),
     [now, setNow] = useState(() => serverTime(room)),
-    [connected, setConnected] = useState(true),
-    [full, setFull] = useState(false);
-  const shell = useRef<HTMLDivElement>(null),
-    messages = useRef<HTMLDivElement>(null);
+    [connected, setConnected] = useState(true);
+  const { full, toggle, host: portalHost, anchor, shell } = useGameFullscreen();
+  const messages = useRef<HTMLDivElement>(null);
   useEffect(() => {
     setNow(serverTime(room));
     const timer = setInterval(() => setNow(serverTime(room)), 100);
@@ -239,11 +246,8 @@ export function PixelRoom({
     const handler = (e: Event) =>
       setConnected((e as CustomEvent).detail.connected);
     window.addEventListener("socket-state", handler);
-    const change = () => setFull(!!document.fullscreenElement);
-    document.addEventListener("fullscreenchange", change);
     return () => {
       window.removeEventListener("socket-state", handler);
-      document.removeEventListener("fullscreenchange", change);
     };
   }, []);
   const host = user?.id === room.host_id,
@@ -264,8 +268,11 @@ export function PixelRoom({
     ),
   );
   const alive = room.players.filter((p) => p.alive).length;
-  return (
-    <div className="pixel-room" ref={shell}>
+  const content = (
+    <div
+      className={`pixel-room mode-${room.mode}${full ? " is-game-full" : ""}${lobby ? " is-lobby" : ""}${finished ? " is-finished" : ""}`}
+      ref={shell}
+    >
       <div className="room-header">
         <Link to="/r404m" className="text-button">
           {t("back")}
@@ -355,12 +362,7 @@ export function PixelRoom({
             <button
               className="icon-button"
               aria-label={t(full ? "exitFullscreen" : "fullscreen")}
-              onClick={() => {
-                const promise = document.fullscreenElement
-                  ? document.exitFullscreen()
-                  : shell.current?.requestFullscreen();
-                promise?.catch(error);
-              }}
+              onClick={() => void toggle()}
             >
               {full ? <Minimize size={19} /> : <Maximize size={19} />}
             </button>
@@ -471,36 +473,6 @@ export function PixelRoom({
                             </button>
                           ))}
                         </div>
-                        <button
-                          className="standing-jump"
-                          aria-label={t("jump")}
-                          onPointerDown={(e) => {
-                            e.preventDefault();
-                            e.currentTarget.setPointerCapture(e.pointerId);
-                            window.dispatchEvent(
-                              new CustomEvent("standing-control", {
-                                detail: {
-                                  roomId: room.id,
-                                  code: "Space",
-                                  pressed: true,
-                                },
-                              }),
-                            );
-                          }}
-                          onPointerUp={() =>
-                            window.dispatchEvent(
-                              new CustomEvent("standing-control", {
-                                detail: {
-                                  roomId: room.id,
-                                  code: "Space",
-                                  pressed: false,
-                                },
-                              }),
-                            )
-                          }
-                        >
-                          SPACE<span>{t("jump")}</span>
-                        </button>
                         <p className="standing-selection" aria-live="polite">
                           {t("currentIsland")}:{" "}
                           <strong>
@@ -674,5 +646,11 @@ export function PixelRoom({
         </Modal>
       )}
     </div>
+  );
+  return (
+    <>
+      <div className="pixel-room-anchor" ref={anchor} />
+      {createPortal(content, portalHost)}
+    </>
   );
 }

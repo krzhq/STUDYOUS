@@ -102,6 +102,8 @@ async def headers(request: Request, call_next):
     if size and (not size.isdigit() or int(size) > 16 * 1024 * 1024):
         return JSONResponse({"detail": "file_too_large"}, status_code=413)
     response = await call_next(request)
+    if request.url.path.startswith("/api/auth/"):
+        response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"

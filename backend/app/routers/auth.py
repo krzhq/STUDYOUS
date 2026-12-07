@@ -1,4 +1,6 @@
 import jwt
+import math
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
@@ -24,19 +26,26 @@ from ..security import (
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
-def tokens(db, user, response):
-    raw = issue_credential(db, user.id)
-    db.commit()
+def session_response(user, response, raw, expiry):
+    response.headers["Cache-Control"] = "no-store"
     response.set_cookie(
         "studyous_refresh",
         raw,
         httponly=True,
         secure=settings.cookie_secure,
         samesite=settings.cookie_samesite,
-        max_age=2592000,
+        max_age=max(0, math.ceil((expiry - now()).total_seconds())),
+        expires=expiry,
         path="/api/auth",
     )
     return {"access_token": access_token(user), "user": public_user(user)}
+
+
+def tokens(db, user, response):
+    raw = issue_credential(db, user.id)
+    db.commit()
+    expiry = datetime.fromtimestamp(jwt.decode(raw, settings.jwt_secret, algorithms=["HS256"])["exp"], timezone.utc)
+    return session_response(user, response, raw, expiry)
 
 
 @router.post("/register", status_code=201, dependencies=[Depends(safe_origin)])
@@ -104,13 +113,15 @@ def refresh(
             Credential.kind == "refresh",
             Credential.expires_at > now(),
         )
-        .with_for_update()
     )
     if not cred or cred.user_id != payload["sub"]:
         raise HTTPException(401, "auth_required")
     user = db.get(User, cred.user_id)
-    db.delete(cred)
-    return tokens(db, user, response)
+    if user is None:
+        raise HTTPException(401, "auth_required")
+    # A stable, revocable 30-day session survives suspended/lost HTTP responses
+    # and concurrent tabs. Only short-lived access JWTs are reissued here.
+    return session_response(user, response, raw, cred.expires_at)
 
 
 @router.post("/logout", dependencies=[Depends(safe_origin)])

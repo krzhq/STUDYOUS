@@ -1005,7 +1005,7 @@ def test_real_multiplayer_sockets_chat_invites_and_server_score(client):
     )
 
 
-def test_auth_roles_refresh_rotation_upload_and_origin(client):
+def test_auth_roles_month_session_refresh_upload_and_origin(client):
     _, student = register(client)
     assert client.get("/api/games", headers=student).status_code == 403
     assert client.get("/api/study/subjects").status_code == 401
@@ -1026,7 +1026,7 @@ def test_auth_roles_refresh_rotation_upload_and_origin(client):
         client.post(
             "/api/auth/refresh", headers={"cookie": "studyous_refresh=" + old_cookie}
         ).status_code
-        == 401
+        == 200
     )
     _, teacher = register(client, "teacher")
     assert (
@@ -1045,6 +1045,47 @@ def test_auth_roles_refresh_rotation_upload_and_origin(client):
         ).status_code
         == 422
     )
+
+
+def test_month_session_survives_concurrent_refresh_and_logout_revokes_it(client):
+    from concurrent.futures import ThreadPoolExecutor
+    from app.models import Credential
+    from app.security import digest
+
+    user, _ = register(client)
+    raw = client.cookies.get("studyous_refresh")
+    with SessionLocal() as db:
+        credential = db.get(Credential, digest(raw))
+        original_expiry = credential.expires_at
+        assert timedelta(days=29, hours=23) < original_expiry - now() <= timedelta(days=30)
+    def renew(_):
+        response = client.post("/api/auth/refresh", headers={"cookie":"studyous_refresh="+raw})
+        assert response.status_code == 200
+        assert response.json()["user"]["id"] == user["id"]
+        assert response.headers["cache-control"] == "no-store"
+        assert "HttpOnly" in response.headers["set-cookie"]
+        return response
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert len(list(pool.map(renew, range(8)))) == 8
+    assert client.cookies.get("studyous_refresh") == raw
+    with SessionLocal() as db:
+        assert db.get(Credential, digest(raw)).expires_at == original_expiry
+        assert len(db.scalars(select(Credential).where(Credential.user_id == user["id"],Credential.kind=="refresh")).all()) == 1
+    assert client.post("/api/auth/logout").status_code == 200
+    assert client.post("/api/auth/refresh",headers={"cookie":"studyous_refresh="+raw}).status_code == 401
+
+
+def test_expired_month_session_cannot_be_refreshed(client):
+    from app.models import Credential
+    from app.security import digest
+
+    register(client)
+    raw = client.cookies.get("studyous_refresh")
+    with SessionLocal() as db:
+        credential = db.get(Credential,digest(raw))
+        credential.expires_at = now()-timedelta(seconds=1)
+        db.commit()
+    assert client.post("/api/auth/refresh").status_code == 401
 
 
 def mode_room(client, mode, count=3, size=2):
@@ -1179,6 +1220,43 @@ def test_spike_shield_and_server_only_health_and_winner(client):
         "spike_survivor"
         in client.get("/api/study/stats", headers=sh).json()["achievements"]
     )
+
+
+def test_spike_equal_full_hp_ranks_faster_answers_first(client, monkeypatch):
+    from app import main
+    from app.services import matches as module
+
+    monkeypatch.setattr(main, "active_room_ids", lambda: [])
+    rid, hh, students = mode_room(client, "spike", count=1)
+    state = module.matches.rooms[rid]
+    clock = [state.room.question_started + timedelta(seconds=1)]
+    monkeypatch.setattr(module, "now", lambda: clock[0])
+    fast, slow = students[1], students[0]
+    assert (
+        client.post(
+            f"/api/rooms/{rid}/answer",
+            headers=fast[1],
+            json={"choice": 1, "question_index": 0},
+        ).status_code
+        == 200
+    )
+    clock[0] = state.room.question_started + timedelta(seconds=3)
+    assert (
+        client.post(
+            f"/api/rooms/{rid}/answer",
+            headers=slow[1],
+            json={"choice": 1, "question_index": 0},
+        ).status_code
+        == 200
+    )
+    clock[0] = state.room.question_started + timedelta(seconds=9)
+    module.matches.tick(rid)
+    result = after_animation(client, rid, hh)
+    assert [p["hp"] for p in result["players"]] == [100, 100]
+    assert [p["id"] for p in result["players"]] == [fast[0]["id"], slow[0]["id"]]
+    assert [p["rank"] for p in result["players"]] == [1, 2]
+    assert [p["response_avg_ms"] for p in result["players"]] == [1000, 3000]
+    assert result["winners"] == [fast[0]["id"]]
 
 
 def test_standing_all_wrong_replays_new_question_and_reconnect_restores_position(
@@ -1510,7 +1588,7 @@ def test_standing_keys_drive_jump_and_only_final_island_counts(client, monkeypat
         player = matches.rooms[rid].players[user["id"]]
         player.motion = standing.spawn(player, clock[0], 0)
         start_x = player.motion["x"]
-        for i in range(19):
+        for i in range(32):
             data = MovementIn(
                 type="move",
                 room_id=rid,
@@ -1671,13 +1749,10 @@ def test_ram_physics_ignores_sql_locks_and_issues_zero_queries(client, monkeypat
 
 
 @pytest.mark.parametrize("target", range(4))
-def test_assisted_joystick_hops_land_from_every_spawn_and_hold_safely(
-    monkeypatch, target
-):
+def test_walk_edges_transfer_via_center_without_falling(monkeypatch, target):
     from types import SimpleNamespace
     from app.services import standing
     from app.schemas import MovementIn
-    from pydantic import ValidationError
 
     beginning = now()
     clock = [beginning]
@@ -1687,81 +1762,75 @@ def test_assisted_joystick_hops_land_from_every_spawn_and_hold_safely(
         status="question",
         question_index=0,
         question_started=beginning,
-        questions=[{"seconds": 8}],
+        questions=[{"seconds": 30}],
     )
     for slot in range(24):
         clock[0] = beginning
         p = SimpleNamespace(slot=slot, alive=True, motion={})
         p.motion = standing.spawn(p, beginning, 0)
-        tx, ty = standing.ISLANDS[target]
-        dx, dy = tx * 960 - p.motion["x"], ty * 600 - p.motion["y"]
-        length = (dx * dx + dy * dy) ** 0.5
-        data = MovementIn(
-            type="move",
-            room_id="a" * 32,
-            question_index=0,
-            dx=dx / length,
-            dy=dy / length,
-            jump=True,
-            assist=True,
-            seq=1,
-        )
-        standing.apply_controls(room, p, data, "touch")
-        for step in range(35):
-            clock[0] += timedelta(seconds=0.05)
-            if slot % 2 and step == 1:
-                standing.apply_controls(
-                    room,
-                    p,
-                    data.model_copy(update={"dx": 0, "dy": 0, "jump": False, "seq": 2}),
-                    "touch",
+        seq = 0
+        for destination in (target, -1):
+            transferring = False
+            for step in range(70):
+                tx, ty = standing.center(destination)
+                dx, dy = tx - p.motion["x"], ty - p.motion["y"]
+                length = max(1, (dx * dx + dy * dy) ** 0.5)
+                data = MovementIn(
+                    type="move",
+                    room_id="a" * 32,
+                    question_index=0,
+                    dx=0 if transferring else dx / length,
+                    dy=0 if transferring else dy / length,
+                    jump=True,
+                    seq=seq,
                 )
-            standing.simulate_players(room, [p])
-            assert not p.motion.get("fall_start")
-        assert p.motion["choice"] == target and not p.motion["jump_start"]
-    # Coordinates/answer targets cannot be smuggled in as assisted controls.
-    with pytest.raises(ValidationError):
-        MovementIn(
-            type="move",
-            room_id="a" * 32,
-            question_index=0,
-            dx=0,
-            dy=0,
-            seq=1,
-            assist=True,
-            target=2,
-        )
+                seq += 1
+                standing.apply_controls(room, p, data, "walking")
+                clock[0] += timedelta(seconds=0.05)
+                standing.simulate_players(room, [p])
+                assert not p.motion.get("fall_start")
+                if step == 0:
+                    assert not p.motion.get("hop"), (
+                        "A manual jump must not bypass walking"
+                    )
+                if p.motion.get("hop"):
+                    transferring = True
+                    assert p.motion["hop"]["island"] == destination
+                if transferring and not p.motion.get("hop"):
+                    assert standing.surface(p.motion["x"], p.motion["y"]) == destination
+                    assert p.motion["choice"] == (
+                        destination if destination >= 0 else None
+                    )
+                    break
+            else:
+                raise AssertionError("Walking to an edge did not transfer the player")
 
 
-def test_quick_touch_flick_keeps_direction_until_physics_consumes_it():
-    from app.schemas import MovementIn
-    from app.services.inputs import InputMailbox
+def test_answer_signal_completes_automatic_transfer_without_midair_elimination(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+    from app.services import standing
 
-    mailbox = InputMailbox()
-    first = MovementIn(
-        type="move",
-        room_id="a" * 32,
+    at = now()
+    monkeypatch.setattr(standing, "now", lambda: at)
+    room = SimpleNamespace(
+        mode="standing",
+        status="question",
         question_index=0,
-        dx=-0.85,
-        dy=-0.45,
-        jump=True,
-        assist=True,
-        seq=1,
+        question_started=at - timedelta(seconds=8),
+        questions=[{"seconds": 8}],
     )
-    mailbox.submit("user", "touch", first)
-    mailbox.submit(
-        "user",
-        "touch",
-        first.model_copy(update={"dx": 0, "dy": 0, "jump": False, "seq": 2}),
+    p = SimpleNamespace(slot=0, alive=True, motion={})
+    p.motion = standing.spawn(p, at - timedelta(seconds=0.1), 0)
+    p.motion.update(
+        jump_start=(at - timedelta(seconds=0.1)).isoformat(),
+        hop={"from": [420, 260], "to": list(standing.center(1)), "island": 1},
     )
-    pending = mailbox.for_room("a" * 32)
-    assert (
-        pending[0].data.jump
-        and pending[0].data.dx == -0.85
-        and pending[0].data.dy == -0.45
-    )
-    mailbox.acknowledge(pending)
-    assert not mailbox.for_room("a" * 32)
+    standing.simulate_players(room, [p])
+    assert p.motion["choice"] == 1 and p.motion["choice_since"] == at.isoformat()
+    assert not p.motion["jump_start"] and not p.motion.get("hop")
+    assert not standing.render_motion(p)["falling"]
 
 
 def test_feedback_persists_authenticated_identity_and_rejects_impersonation(client):
@@ -1846,7 +1915,7 @@ def test_live_sockets_and_cached_room_updates_use_zero_sql(client, monkeypatch, 
 
         event.listen(engine, "before_cursor_execute", record)
         try:
-            for seq in range(6):
+            for seq in range(12):
                 for ws in sockets:
                     ws.send_json(
                         {
@@ -1932,7 +2001,7 @@ def test_slow_checkpoint_never_blocks_physics(client, monkeypatch):
                 seq=0,
             ),
         )
-        clock[0] += timedelta(seconds=0.2)
+        clock[0] += timedelta(seconds=0.4)
         began = time.monotonic()
         events = main.tick_room_events(rid)
         assert time.monotonic() - began < 0.5

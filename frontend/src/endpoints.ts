@@ -16,7 +16,7 @@ if (
 
 export const API_ORIGIN = backend.origin;
 export const apiUrl = (path: string) =>
-  `${API_ORIGIN}/api/${path.replace(/^\/+/, "")}`;
+  `${/^\/?auth(?:\/|$)/.test(path) ? location.origin : API_ORIGIN}/api/${path.replace(/^\/+/, "")}`;
 export function websocketUrl(ticket: string) {
   const url = new URL("/ws", API_ORIGIN);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";

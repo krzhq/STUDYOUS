@@ -48,13 +48,19 @@ if "--ai" in sys.argv:
     deck.save(root / ".runtime" / "game-ai-material.pptx")
 process = None
 preview = None
-split = "--split" in sys.argv
+auth_check = "--auth" in sys.argv
+split = "--split" in sys.argv or auth_check
 if split:
-    env["ALLOWED_ORIGINS"] = "http://127.0.0.1:4173"
-    env["FRONTEND_URL"] = "http://127.0.0.1:4173"
+    origin = "http://localhost:4173" if auth_check else "http://127.0.0.1:4173"
+    env["ALLOWED_ORIGINS"] = origin
+    env["FRONTEND_URL"] = origin
+    env["BACKEND_URL"] = "http://127.0.0.1:8001"
     env["SERVE_FRONTEND"] = "false"
-    env["STUDYOUS_TEST_URL"] = "http://127.0.0.1:4173"
+    env["STUDYOUS_TEST_URL"] = origin
 browser_script = (
+    "frontend/tests/browser-auth.mjs"
+    if auth_check
+    else
     "frontend/tests/browser-split.mjs"
     if split
     else "frontend/tests/browser-characters.mjs"

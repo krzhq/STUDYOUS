@@ -5,6 +5,9 @@
   "installCommand": "rm -rf node_modules package-lock.json && npm install --no-workspaces --include=optional",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "functions": {
+    "api/auth/**/*.js": { "maxDuration": 60 }
+  },
   "rewrites": [
     {
       "source": "/((?!api(?:/|$)|ws(?:/|$)|media(?:/|$)|assets(?:/|$)|wardrobe(?:/|$)|games(?:/|$)|.*\\.[^/]+$).*)",

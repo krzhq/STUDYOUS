@@ -60,19 +60,12 @@ async function checkWidth(page) {
     page.url(),
   );
 }
-async function islandJump(
-  page,
-  direction,
-  warmup = 0,
-  vertical = "KeyW",
-  diagonalMs = 400,
-  sideMs = 480,
-) {
+async function walkToIsland(page, direction, warmup = 0, vertical = "KeyW") {
+  const choice = direction === "KeyD" ? "B" : vertical === "KeyS" ? "C" : "A";
   await page.locator(".pixel-stage[data-ready=true]").focus();
   if (page.viewportSize().width < 500) {
     await page.locator(".standing-controls").scrollIntoViewIfNeeded();
     const stick = page.locator(".standing-joystick");
-    await stick.waitFor({ state: "visible" });
     const box = await stick.boundingBox();
     const x = box.x + box.width / 2,
       y = box.y + box.height / 2;
@@ -83,42 +76,89 @@ async function islandJump(
     });
     await cdp.send("Input.dispatchTouchEvent", {
       type: "touchMove",
-      touchPoints: [
-        {
-          x: x + (direction === "KeyA" ? -38 : 38),
-          y: y + (vertical === "KeyW" ? -20 : 20),
-          id: 1,
-        },
-      ],
+      touchPoints: [{ x: x - 38, y: y - 20, id: 1 }],
     });
-    // Hold beyond landing: the player must stay safely on the answer island.
-    await page.waitForTimeout(1500);
-    await cdp.send("Input.dispatchTouchEvent", {
-      type: "touchEnd",
-      touchPoints: [],
-    });
-    await page.waitForTimeout(300);
-    await cdp.detach();
+    try {
+      await page.waitForFunction(
+        (value) =>
+          document.querySelector(".standing-selection strong")?.textContent ===
+          value,
+        choice,
+        { timeout: 5000 },
+      );
+    } finally {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      await cdp.detach();
+    }
+    assert.equal(
+      await page.locator(".standing-touch-jump,.standing-jump").count(),
+      0,
+      "No manual jump control",
+    );
     return;
   }
-  const down = (key) => page.keyboard.down(key);
-  const up = (key) => page.keyboard.up(key);
   if (warmup) {
-    await down(direction);
+    await page.keyboard.down(direction);
     await page.waitForTimeout(warmup);
-    await up(direction);
+    await page.keyboard.up(direction);
   }
-  await down(direction);
-  await down(vertical);
-  await down("Space");
-  await page.waitForTimeout(40);
-  await up("Space");
-  await page.waitForTimeout(diagonalMs - 40);
-  await up(vertical);
-  await page.waitForTimeout(sideMs);
-  await up(direction);
-  await page.waitForTimeout(350);
+  await page.keyboard.down(direction);
+  await page.keyboard.down(vertical);
+  try {
+    await page.waitForFunction(
+      (value) =>
+        document.querySelector(".standing-selection strong")?.textContent ===
+        value,
+      choice,
+      { timeout: 5000 },
+    );
+  } finally {
+    await page.keyboard.up(direction);
+    await page.keyboard.up(vertical);
+  }
 }
+
+async function checkGameViewport(page) {
+  await page.locator(".pixel-room.is-game-full").waitFor();
+  await page.waitForTimeout(250);
+  const bounds = await page.evaluate(() => {
+    const room = document.querySelector(".pixel-room").getBoundingClientRect();
+    const stage = document
+      .querySelector(".pixel-stage")
+      .getBoundingClientRect();
+    const canvas = document
+      .querySelector(".pixel-stage canvas")
+      .getBoundingClientRect();
+    return {
+      x: room.x,
+      y: room.y,
+      w: room.width,
+      h: room.height,
+      vw: innerWidth,
+      vh: visualViewport?.height || innerHeight,
+      stageW: stage.width,
+      stageH: stage.height,
+      canvasW: canvas.width,
+      canvasH: canvas.height,
+      overflow: document.body.style.overflow,
+    };
+  });
+  assert.ok(Math.abs(bounds.x) < 2 && Math.abs(bounds.y) < 2);
+  assert.ok(
+    Math.abs(bounds.w - bounds.vw) < 2 && Math.abs(bounds.h - bounds.vh) < 2,
+    JSON.stringify(bounds),
+  );
+  assert.ok(
+    bounds.canvasW > bounds.stageW * 0.85 &&
+      bounds.canvasH > bounds.stageH * 0.85,
+    JSON.stringify(bounds),
+  );
+  assert.equal(bounds.overflow, "hidden");
+}
+
 try {
   await register(teacher, "Arena Teacher", "teacher");
   await register(one, "Aria", "student");
@@ -229,7 +269,7 @@ try {
       .check();
     await d
       .getByLabel("Время, сек", { exact: true })
-      .fill(mode === "standing" ? "15" : "8");
+      .fill(mode === "standing" ? "20" : "8");
     await d.getByRole("button", { name: "Сохранить", exact: true }).click();
     await d.waitFor({ state: "hidden" });
     await teacher
@@ -277,9 +317,34 @@ try {
       .locator(".pixel-game-shell")
       .screenshot({ path: ".runtime/" + mode + "-lobby.png" });
     await checkWidth(two);
+    await two.evaluate(() => {
+      Object.defineProperty(HTMLElement.prototype, "requestFullscreen", {
+        configurable: true,
+        value: undefined,
+      });
+    });
+    await two
+      .getByRole("button", { name: "На весь экран", exact: true })
+      .click();
+    await checkGameViewport(two);
+    await two.setViewportSize({ width: 844, height: 390 });
+    await checkGameViewport(two);
+    await two.getByRole("button", { name: "Свернуть", exact: true }).click();
+    await two.setViewportSize({ width: 390, height: 844 });
     await teacher
       .getByRole("button", { name: "Начать игру", exact: true })
       .click();
+    await one
+      .getByRole("button", { name: "На весь экран", exact: true })
+      .click();
+    await checkGameViewport(one);
+    await two
+      .getByRole("button", { name: "На весь экран", exact: true })
+      .click();
+    await checkGameViewport(two);
+    await two.screenshot({
+      path: ".runtime/" + mode + "-fullscreen-phone.png",
+    });
     if (mode === "spike") {
       await one.getByRole("button", { name: "B Четыре", exact: true }).click();
       await two.getByRole("button", { name: "A Три", exact: true }).click();
@@ -292,15 +357,15 @@ try {
       await extra.waitForTimeout(300);
       await extra.keyboard.up("KeyS");
       await Promise.all([
-        islandJump(one, "KeyD", 550),
-        islandJump(two, "KeyA"),
-        islandJump(extra, "KeyA", 0, "KeyS", 480, 400),
+        walkToIsland(one, "KeyD", 550),
+        walkToIsland(two, "KeyA"),
+        walkToIsland(extra, "KeyA", 0, "KeyS"),
       ]);
       assert.ok(
         motions[2].some((e) =>
           e.players.some((p) => p.motion?.airborne && p.motion?.vx < 0),
         ),
-        "Single-finger joystick hop reached the authoritative server",
+        "Walking joystick triggered an authoritative edge transfer",
       );
       await one.waitForFunction(
         () =>
@@ -323,7 +388,7 @@ try {
         "No click-to-answer controls in movement mode",
       );
       assert.ok(
-        Number(await one.locator(".question-meta > strong").textContent()) < 15,
+        Number(await one.locator(".question-meta > strong").textContent()) < 20,
         "Timer continues updating during frequent movement snapshots",
       );
     }

@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from ..models import now
 
 WIDTH, HEIGHT = 960, 600
-ISLANDS = [(0.23, 0.28), (0.77, 0.28), (0.23, 0.70), (0.77, 0.70)]
+ISLANDS = [(0.23, 0.36), (0.77, 0.36), (0.23, 0.72), (0.77, 0.72)]
 JUMP_SECONDS = 0.65
 INPUT_TIMEOUT = 1.25
 WALK_SPEED = 180

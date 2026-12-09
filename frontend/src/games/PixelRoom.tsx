@@ -322,7 +322,7 @@ export function PixelRoom({
           </div>
         </div>
       )}
-      {!lobby && !finished && (
+      {!lobby && !finished && room.mode !== "standing" && (
         <div className="pixel-question">
           <div className="question-meta">
             <span>

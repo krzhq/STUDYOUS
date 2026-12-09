@@ -803,6 +803,28 @@ def test_supabase_connection_uri_uses_existing_psycopg_driver():
         )
 
 
+def test_ai_key_rejects_pasted_prompt_text():
+    import pytest
+    from pydantic import ValidationError
+    from app.config import Settings
+
+    with pytest.raises(ValidationError, match="AI_API_KEY contains invalid characters"):
+        Settings(
+            _env_file=None,
+            database_url="postgresql+psycopg://user:pass@localhost:5432/test",
+            jwt_secret="test-only-secret-at-least-32-characters",
+            ai_api_key="sk-test-invalid-key-ошибка",
+        )
+
+    with pytest.raises(ValidationError, match="AI_API_KEY contains invalid characters"):
+        Settings(
+            _env_file=None,
+            database_url="postgresql+psycopg://user:pass@localhost:5432/test",
+            jwt_secret="test-only-secret-at-least-32-characters",
+            ai_api_key="sk-" + "a" * 300,
+        )
+
+
 def test_timer_restore_pause_finish_idempotency_and_ownership(client):
     user, headers = register(client)
     _, other = register(client)

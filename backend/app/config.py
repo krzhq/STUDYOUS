@@ -36,6 +36,20 @@ class Settings(BaseSettings):
     serve_frontend: bool = True
     access_minutes: int = 15
 
+    @field_validator("ai_api_key")
+    @classmethod
+    def validate_ai_api_key(cls, value: str) -> str:
+        value = value.strip()
+        # Generation is deliberately priced and enabled only for OpenAI's
+        # public API. Catch pasted prompt text / malformed env values at boot.
+        if value and (
+            not value.startswith("sk-")
+            or len(value) > 256
+            or any(not (c.isascii() and (c.isalnum() or c in "-_")) for c in value)
+        ):
+            raise ValueError("AI_API_KEY contains invalid characters")
+        return value
+
     @property
     def origins(self) -> list[str]:
         origins = [

@@ -10,7 +10,7 @@ from . import standing
 from .realtime import hub, publish
 
 ROUND_ANIMATION_SECONDS = 6
-ISLANDS = [(0.23, 0.28), (0.77, 0.28), (0.23, 0.70), (0.77, 0.70)]
+ISLANDS = [(0.23, 0.36), (0.77, 0.36), (0.23, 0.72), (0.77, 0.72)]
 
 
 def member_room(db, room_id, user, host=False, lock=False):

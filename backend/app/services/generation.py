@@ -1,6 +1,7 @@
 import asyncio
 import io
 import json
+import logging
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -14,6 +15,8 @@ from ..config import settings
 from ..database import SessionLocal, run_db
 from ..schemas import Question
 from .ai_budget import PRICES, request_budget, reserve, settle, token_cost
+
+logger = logging.getLogger(__name__)
 
 
 class GeneratedGame(BaseModel):
@@ -160,6 +163,12 @@ async def generate(content, count, language, mode="quiz", seconds=30, *, user_id
                 raise HTTPException(503, "ai_authentication_failed")
             if response.status_code == 429:
                 raise HTTPException(503, "ai_quota_exceeded")
+            if response.is_error:
+                logger.warning(
+                    "AI provider returned HTTP %s (request_id=%s)",
+                    response.status_code,
+                    response.headers.get("x-request-id", "unknown")[:100],
+                )
             response.raise_for_status()
             body = response.json()
             reported = body.get("usage", {})
@@ -194,7 +203,9 @@ async def generate(content, count, language, mode="quiz", seconds=30, *, user_id
                     raise ValueError()
             validated = result.model_dump()
             return result
-    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
+        # Never log the API key, uploaded document, or provider response body.
+        logger.warning("AI generation failed (%s)", type(exc).__name__)
         raise HTTPException(502, "ai_generation_failed")
     finally:
         # Validation failures are billed too. Unknown timeouts retain the full

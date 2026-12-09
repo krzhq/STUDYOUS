@@ -148,20 +148,21 @@ class BattleScene extends Phaser.Scene {
       height > 760 ? 112 : 86,
       height > 760 ? 140 : 107.5,
     );
+    this.positionStandingHud();
     this.actors.forEach((a) => {
       a.root.setScale(this.actorScale());
       a.label.setFontSize(height > 760 ? 20 : 16);
       a.hp.setFontSize(height > 760 ? 16 : 11);
     });
     this.islands.forEach((island, i) => {
-      const y = height * [0.28, 0.28, 0.7, 0.7][i];
+      const y = height * [0.36, 0.36, 0.72, 0.72][i];
       island.setPosition(W * [0.23, 0.77, 0.23, 0.77][i], y);
       this.islandLabels[i]
         .setPosition(island.x, y - 65)
-        .setFontSize(height > 760 ? 38 : 24)
+        .setFontSize(height > 760 ? 24 : 18)
         .setText(
           String.fromCharCode(65 + i) +
-            (height > 760 || !this.state().question
+            (!this.state().question
               ? ""
               : " · " + this.state().question!.options[i]),
         );
@@ -176,6 +177,10 @@ class BattleScene extends Phaser.Scene {
   actors = new Map<string, Actor>();
   islands: Phaser.GameObjects.Image[] = [];
   islandLabels: Phaser.GameObjects.Text[] = [];
+  standingQuestion?: Phaser.GameObjects.Text;
+  standingRound?: Phaser.GameObjects.Text;
+  standingClock?: Phaser.GameObjects.Text;
+  standingTimer?: Phaser.GameObjects.Graphics;
   common?: Phaser.GameObjects.Image;
   teacher?: Phaser.GameObjects.Sprite;
   lastRound = -9;
@@ -372,16 +377,59 @@ class BattleScene extends Phaser.Scene {
         .setDepth(10);
       this.teacher.setDepth(this.worldHeight / 2);
     } else {
+      this.standingRound = this.add
+        .text(22, 18, "", {
+          fontFamily: "monospace",
+          fontSize: "16px",
+          fontStyle: "bold",
+          color: "#fff2c7",
+          backgroundColor: "#213a31",
+          padding: { x: 9, y: 7 },
+          stroke: "#101d1a",
+          strokeThickness: 3,
+        })
+        .setOrigin(0, 0)
+        .setDepth(1400);
+      this.standingClock = this.add
+        .text(W - 22, 18, "", {
+          fontFamily: "monospace",
+          fontSize: "18px",
+          fontStyle: "bold",
+          color: "#fff2c7",
+          backgroundColor: "#213a31",
+          padding: { x: 9, y: 7 },
+          stroke: "#101d1a",
+          strokeThickness: 3,
+        })
+        .setOrigin(1, 0)
+        .setDepth(1400);
+      this.standingQuestion = this.add
+        .text(W / 2, 12, "", {
+          fontFamily: "monospace",
+          fontSize: "19px",
+          fontStyle: "bold",
+          align: "center",
+          color: "#fff9dc",
+          backgroundColor: "#263e37",
+          padding: { x: 13, y: 9 },
+          stroke: "#101d1a",
+          strokeThickness: 4,
+          wordWrap: { width: 620, useAdvancedWrap: true },
+          maxLines: 2,
+        })
+        .setOrigin(0.5, 0)
+        .setDepth(1400);
+      this.standingTimer = this.add.graphics().setDepth(1400);
       this.common = this.add
         .image(W * 0.5, this.worldHeight * 0.5, "islands", 0)
         .setDisplaySize(310, 310)
         .setOrigin(0.5, 0.43)
         .setDepth(0);
       [
-        [0.23, 0.28],
-        [0.77, 0.28],
-        [0.23, 0.7],
-        [0.77, 0.7],
+        [0.23, 0.36],
+        [0.77, 0.36],
+        [0.23, 0.72],
+        [0.77, 0.72],
       ].forEach(([x, y], i) => {
         this.islands.push(
           this.add
@@ -429,6 +477,34 @@ class BattleScene extends Phaser.Scene {
     this.ready = true;
     this.readyCallback();
     this.sync(true);
+  }
+  positionStandingHud() {
+    this.standingQuestion?.setPosition(W / 2, 12).setWordWrapWidth(620);
+    this.standingRound?.setPosition(22, 18);
+    this.standingClock?.setPosition(W - 22, 18);
+    this.standingTimer?.setPosition(0, 0);
+  }
+  syncStandingHud() {
+    const r = this.state();
+    if (!this.standingQuestion || !this.standingRound || !this.standingClock)
+      return;
+    const question = r.question?.text || "";
+    if (this.standingQuestion.text !== question)
+      this.standingQuestion.setText(question);
+    this.standingRound.setText(`${r.question_index + 1} / ${r.question_count}`);
+    const seconds = r.question?.seconds || 0;
+    const left = Math.max(
+      0,
+      seconds - (serverTime(r) - Date.parse(r.question_started || r.server_now)) / 1000,
+    );
+    this.standingClock.setText(`${Math.ceil(left)}s`);
+    this.standingClock.setColor(left <= 5 ? "#ffb29b" : "#fff2c7");
+    const progress = seconds ? Phaser.Math.Clamp(left / seconds, 0, 1) : 0;
+    this.standingTimer?.clear();
+    this.standingTimer?.fillStyle(0x172b28, 0.85).fillRect(104, 91, W - 208, 9);
+    this.standingTimer
+      ?.fillStyle(left <= 5 ? 0xe77d62 : 0xf0d17d, 1)
+      .fillRect(107, 94, (W - 214) * progress, 3);
   }
   makeActor(p: ArenaPlayer) {
     const shadow = this.add.ellipse(0, 3, 37, 12, 0x10251f, 0.35),
@@ -497,18 +573,18 @@ class BattleScene extends Phaser.Scene {
         island
           .setPosition(
             W * [0.23, 0.77, 0.23, 0.77][i],
-            this.worldHeight * [0.28, 0.28, 0.7, 0.7][i],
+            this.worldHeight * [0.36, 0.36, 0.72, 0.72][i],
           )
           .setDisplaySize(274, 274)
           .setAlpha(1)
           .setAngle(0);
         island.clearTint();
         this.islandLabels[i]
-          .setFontSize(this.worldHeight > 760 ? 38 : 24)
+          .setFontSize(this.worldHeight > 760 ? 24 : 18)
           .setAlpha(1)
           .setText(
             String.fromCharCode(65 + i) +
-              (r.question && this.worldHeight <= 760
+              (r.question
                 ? " · " + r.question.options[i]
                 : ""),
           );
@@ -517,6 +593,7 @@ class BattleScene extends Phaser.Scene {
       if (!initial && r.status === "question") this.audio.play("next");
     }
     const inLobby = r.status === "lobby";
+    if (r.mode === "standing" && !inLobby) this.syncStandingHud();
     this.islands.forEach((island, i) => {
       island.setVisible(!inLobby);
       this.islandLabels[i].setVisible(!inLobby);
@@ -735,7 +812,7 @@ class BattleScene extends Phaser.Scene {
       }
       this.islands.forEach((island, i) => {
         if (i !== r.round_outcome.correct) {
-          const startY = this.worldHeight * [0.28, 0.28, 0.7, 0.7][i],
+          const startY = this.worldHeight * [0.36, 0.36, 0.72, 0.72][i],
             duration = this.reduced ? 250 : 1200;
           const progress = Phaser.Math.Clamp((elapsed - 200) / duration, 0, 1);
           island
@@ -876,6 +953,8 @@ class BattleScene extends Phaser.Scene {
     if (!this.ready) return;
     this.sync();
     const r = this.state();
+    if (r.mode === "standing" && r.status !== "lobby")
+      this.syncStandingHud();
     if (this.canControl() && time - this.lastInput >= 90) {
       const left = this.keys.has("KeyA") || this.keys.has("ArrowLeft"),
         right = this.keys.has("KeyD") || this.keys.has("ArrowRight");

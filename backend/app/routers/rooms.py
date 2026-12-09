@@ -19,6 +19,7 @@ from ..models import (
 )
 from ..schemas import AnswerIn, InviteIn, JoinIn, MessageIn, RoomIn
 from ..security import rate_limit, room_user, teacher
+from ..services.answer_order import randomize_question
 from ..services.matches import matches, plain
 from ..services.realtime import hub, publish
 from ..services.rooms import (
@@ -75,12 +76,20 @@ def create(
         if not db.scalar(select(Room.id).where(Room.code == code)):
             break
     mode = data.mode or game.mode
+    questions = [dict(q, options=list(q["options"])) for q in game.questions]
+    # Older AI-generated games were saved with every correct option at index 0.
+    # Shuffle those once per room; newer generated sets already carry the flag.
+    if game.presentation_id:
+        questions = [
+            q if q.get("answer_order_randomized") else randomize_question(q)
+            for q in questions
+        ]
     if mode == "standing" and any(
-        len(o.split()) > 7 for q in game.questions for o in q["options"]
+        len(o.split()) > 7 for q in questions for o in q["options"]
     ):
         raise HTTPException(422, "island_answers_too_long")
     room = Room(
-        code=code, host_id=user.id, game_id=game.id, questions=game.questions, mode=mode
+        code=code, host_id=user.id, game_id=game.id, questions=questions, mode=mode
     )
     db.add(room)
     db.commit()

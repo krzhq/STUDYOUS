@@ -14,6 +14,7 @@ from pypdf import PdfReader
 from ..config import settings
 from ..database import SessionLocal, run_db
 from ..schemas import Question
+from .answer_order import randomize_question
 from .ai_budget import PRICES, request_budget, reserve, settle, token_cost
 
 logger = logging.getLogger(__name__)
@@ -146,8 +147,12 @@ async def generate(content, count, language, mode="quiz", seconds=30, *, user_id
     )
     if cached:
         result = GeneratedGame.model_validate(cached)
-        for question in result.questions:
-            question.seconds = seconds
+        result.questions = [
+            Question.model_validate(
+                randomize_question({**question.model_dump(), "seconds": seconds})
+            )
+            for question in result.questions
+        ]
         return result
     charged, usage, validated = None, {}, None
     try:
@@ -201,6 +206,10 @@ async def generate(content, count, language, mode="quiz", seconds=30, *, user_id
                     len(o.split()) > 7 for o in question.options
                 ):
                     raise ValueError()
+            result.questions = [
+                Question.model_validate(randomize_question(question.model_dump()))
+                for question in result.questions
+            ]
             validated = result.model_dump()
             return result
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:

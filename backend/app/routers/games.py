@@ -11,6 +11,7 @@ from ..database import SessionLocal, get_db, run_db
 from ..models import Game, Presentation, User, uid
 from ..schemas import GameIn
 from ..security import rate_limit, teacher
+from ..services.answer_order import randomize_question
 from ..services.generation import extract, generate
 from ..services.media import media_storage
 
@@ -68,7 +69,10 @@ def edit(
         raise HTTPException(404, "not_found")
     game.title = data.title.strip()
     game.mode = data.mode
-    game.questions = [q.model_dump() for q in data.questions]
+    questions = [q.model_dump() for q in data.questions]
+    if game.presentation_id and any(q["correct"] != 0 for q in questions):
+        questions = [q | {"answer_order_randomized": True} for q in questions]
+    game.questions = questions
     db.commit()
     return serialize(game)
 
@@ -96,7 +100,10 @@ def save_generated_game(
             presentation_id=presentation.id,
             title=result.title,
             mode=mode,
-            questions=[q.model_dump() for q in result.questions],
+            questions=[
+                q.model_dump() | {"answer_order_randomized": True}
+                for q in result.questions
+            ],
         )
         db.add(game)
         db.commit()

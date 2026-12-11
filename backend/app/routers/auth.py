@@ -27,6 +27,7 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
 def session_response(user, response, raw, expiry):
+    expiry = expiry.astimezone(timezone.utc)
     response.headers["Cache-Control"] = "no-store"
     response.set_cookie(
         "studyous_refresh",
@@ -144,6 +145,17 @@ def logout(
         samesite=settings.cookie_samesite,
     )
     return {"ok": True}
+
+
+@router.post("/restore", dependencies=[Depends(safe_origin)])
+def restore(
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db, scope="function"),
+):
+    # Recover a browser-discarded cookie while its access token is still valid.
+    rate_limit(db, f"restore:{user.id}", 10, 3600)
+    return tokens(db, user, response)
 
 
 @router.get("/me")

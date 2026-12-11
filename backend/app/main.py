@@ -99,7 +99,8 @@ async def headers(request: Request, call_next):
         if origin and origin not in settings.origins:
             return JSONResponse({"detail": "origin_denied"}, status_code=403)
     size = request.headers.get("content-length")
-    if size and (not size.isdigit() or int(size) > 16 * 1024 * 1024):
+    maximum_body = (101 if request.url.path == "/api/games/generate" else 16) * 1024 * 1024
+    if size and (not size.isdigit() or int(size) > maximum_body):
         return JSONResponse({"detail": "file_too_large"}, status_code=413)
     response = await call_next(request)
     if request.url.path.startswith("/api/auth/"):

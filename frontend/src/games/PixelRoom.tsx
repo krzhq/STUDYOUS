@@ -349,7 +349,11 @@ export function PixelRoom({
         }
       >
         <div className="pixel-toolbar">
-          <span>{t(room.mode)}</span>
+          <span>
+            {!lobby && !finished && !host && own && !own.alive
+              ? t("spectating")
+              : t(room.mode)}
+          </span>
           <div>
             <button
               className="icon-button"

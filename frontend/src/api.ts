@@ -1,4 +1,4 @@
-import { apiUrl, websocketUrl } from "./endpoints";
+import { apiUrl, websocketUrl, API_ORIGIN } from "./endpoints";
 
 let token = "";
 let tokenVersion = 0;
@@ -55,10 +55,39 @@ export async function refresh() {
       method: "POST",
       credentials: "include",
       cache: "no-store",
+      signal: AbortSignal.timeout(60000),
     }).then(async (r) => {
       if (version !== tokenVersion) return sessionUser;
       if (!r.ok) {
         if (r.status === 401) {
+          // Migrate sessions created on Render before same-site auth was added,
+          // or recover a missing cookie while this tab still has valid access.
+          let access = token;
+          if (!access && API_ORIGIN !== location.origin) {
+            const legacy = await fetch(`${API_ORIGIN}/api/auth/refresh`, {
+              method: "POST", credentials: "include", cache: "no-store",
+              signal: AbortSignal.timeout(60000),
+            });
+            if (legacy.ok) access = (await legacy.json()).access_token;
+            else if (legacy.status !== 401) throw new ApiError("connection_error", legacy.status);
+          }
+          if (access) {
+            const restored = await fetch(apiUrl("/auth/restore"), {
+              method: "POST", credentials: "include", cache: "no-store",
+              headers: { Authorization: `Bearer ${access}` },
+              signal: AbortSignal.timeout(60000),
+            });
+            if (version !== tokenVersion) return sessionUser;
+            if (restored.ok) {
+              const data = await restored.json();
+              if (version !== tokenVersion) return sessionUser;
+              token = data.access_token;
+              sessionUser = data.user;
+              return data.user;
+            }
+            if (restored.status !== 401) throw new ApiError("connection_error", restored.status);
+          }
+          if (version !== tokenVersion) return sessionUser;
           setToken("");
           return null;
         }

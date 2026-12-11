@@ -127,9 +127,9 @@ async def generate_game(
     extension = Path(file.filename or "").suffix.lower()
     if extension not in (".pdf", ".pptx", ".docx", ".txt"):
         raise HTTPException(422, "invalid_document")
-    data = await file.read(15 * 1024 * 1024 + 1)
+    data = await file.read(100 * 1024 * 1024 + 1)
     await file.close()
-    if len(data) > 15 * 1024 * 1024:
+    if len(data) > 100 * 1024 * 1024:
         raise HTTPException(413, "file_too_large")
     content = await asyncio.to_thread(extract, data, extension)
     result = await generate(
@@ -148,7 +148,9 @@ async def generate_game(
         ".txt": "text/plain",
     }[extension]
     path = await media_storage.save(
-        "presentations/" + presentation_id + extension, data, mime
+        "presentations/" + presentation_id + (".txt" if len(data) > 50 * 1024 * 1024 else extension),
+        content.encode("utf-8") if len(data) > 50 * 1024 * 1024 else data,
+        "text/plain" if len(data) > 50 * 1024 * 1024 else mime,
     )
     return await run_db(
         save_generated_game,

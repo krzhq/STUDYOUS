@@ -74,7 +74,7 @@ def position(room, player, count, choice=None):
     # Stable server-assigned slots, independent of scores and connection order.
     return {
         "x": center[0] + ((player.slot % 5) - 2) * 0.031,
-        "y": center[1] + ((player.slot // 5) % 5 - 2) * 0.029,
+        "y": center[1] + ((player.slot // 5) % 6 - 2.5) * 0.029,
     }
 
 

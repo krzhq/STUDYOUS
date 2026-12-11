@@ -45,7 +45,7 @@ def extract(data: bytes, extension: str):
                 entries = archive.infolist()
                 if (
                     len(entries) > 3000
-                    or sum(e.file_size for e in entries) > 60 * 1024 * 1024
+                    or sum(e.file_size for e in entries) > 200 * 1024 * 1024
                 ):
                     raise ValueError()
                 if "[Content_Types].xml" not in archive.namelist() or any(

@@ -268,7 +268,7 @@ def test_slow_room_broadcast_releases_connection_before_network(
     asyncio.run(scenario())
 
 
-def test_ten_real_websockets_in_lobby_return_all_connections(client, monkeypatch):
+def test_thirty_real_websockets_in_lobby_return_all_connections(client, monkeypatch):
     import time
     from contextlib import ExitStack
     from app import main
@@ -279,14 +279,20 @@ def test_ten_real_websockets_in_lobby_return_all_connections(client, monkeypatch
     host, headers = register(client, "teacher")
     game = create_game(client, headers)
     room = client.post(
-        "/api/rooms", headers=headers, json={"game_id": game["id"]}
+        "/api/rooms", headers=headers, json={"game_id": game["id"], "mode": "standing"}
     ).json()
     # Test setup needs eleven accounts from the same synthetic IP; keep the
     # production limit unchanged and reset only this setup registration bucket.
     with SessionLocal() as db:
         db.execute(delete(RateBucket).where(RateBucket.key.like("register:%")))
         db.commit()
-    students = [register(client) for _ in range(10)]
+    students = []
+    for index in range(30):
+        if index % 10 == 0:
+            with SessionLocal() as db:
+                db.execute(delete(RateBucket).where(RateBucket.key.like("register:%")))
+                db.commit()
+        students.append(register(client))
     for user, auth in students:
         assert (
             client.post(
@@ -321,7 +327,7 @@ def test_ten_real_websockets_in_lobby_return_all_connections(client, monkeypatch
         ping_all()
         for _ in range(3):
             response = client.get("/api/rooms/" + room["id"], headers=headers)
-            assert response.status_code == 200 and len(response.json()["players"]) == 10
+            assert response.status_code == 200 and len(response.json()["players"]) == 30
             ping_all()
             deadline = time.monotonic() + 3
             while engine.pool.checkedout() and time.monotonic() < deadline:
@@ -346,7 +352,7 @@ def test_ten_real_websockets_in_lobby_return_all_connections(client, monkeypatch
                 events = matches.events(matches.rooms[room["id"]])
         finally:
             event.remove(engine, "before_cursor_execute", count_queries)
-        assert len(events) == 10
+            assert len(events) == 30
         assert len(queries) == 0
         assert all(event[1]["room"]["title"] == "" for event in events)
 
@@ -823,6 +829,34 @@ def test_ai_key_rejects_pasted_prompt_text():
             jwt_secret="test-only-secret-at-least-32-characters",
             ai_api_key="sk-" + "a" * 300,
         )
+
+
+def test_large_presentation_upload_and_missing_cookie_recovery(client, monkeypatch):
+    from app.routers import games as routes
+    from app.services.generation import GeneratedGame
+    from app.config import settings
+
+    _, auth = register(client, "teacher")
+    client.cookies.clear()
+    restored = client.post("/api/auth/restore", headers=auth)
+    assert restored.status_code == 200
+    assert client.post("/api/auth/refresh").status_code == 200
+    monkeypatch.setattr(settings, "ai_api_key", "sk-test")
+    monkeypatch.setattr(routes, "extract", lambda *args: "A valid document text. " * 10)
+
+    async def generated(*args, **kwargs):
+        return GeneratedGame.model_validate({
+            "title": "Large presentation",
+            "questions": [{"text": "Two plus two?", "options": ["1", "2", "3", "4"],
+                           "correct": 3, "seconds": 30, "explanation": "Four."}] * 3,
+        })
+
+    monkeypatch.setattr(routes, "generate", generated)
+    result = client.post("/api/games/generate", headers=auth, data={"count": 3},
+                         files={"file": ("large.pptx", b"x" * (17 * 1024 * 1024), "application/octet-stream")})
+    assert result.status_code == 201, result.text
+    rejected = client.post("/api/games/generate", headers={**auth, "content-length": str(102 * 1024 * 1024)})
+    assert rejected.status_code == 413
 
 
 def test_timer_restore_pause_finish_idempotency_and_ownership(client):
@@ -1340,6 +1374,21 @@ def test_standing_final_all_wrong_preserves_previous_ranking_and_spectators(clie
     assert sum(p["alive"] for p in first["players"]) == 2
     assert client.get("/api/rooms/" + rid, headers=students[2][1]).status_code == 200
     after_animation(client, rid, hh)
+    spectator = students[2][1]
+    ticket = client.post("/api/auth/socket-ticket", headers=spectator).json()["ticket"]
+    with client.websocket_connect(
+        "/ws?ticket=" + ticket, headers={"origin": "http://localhost:8000"}
+    ) as socket:
+        assert socket.receive_json()["type"] == "connected"
+        observed = receive_room(socket, "question")
+        assert observed["question_index"] == 1
+        assert not next(p for p in observed["players"] if p["id"] == students[2][0]["id"])["alive"]
+        socket.send_text("ping")
+        for _ in range(30):
+            if socket.receive_json().get("type") == "pong":
+                break
+        else:
+            raise AssertionError("Eliminated spectator disconnected")
     final_round = expire_round(client, rid, hh)
     assert final_round["round_outcome"]["replay"]
     final = after_animation(client, rid, hh)
@@ -1786,7 +1835,7 @@ def test_walk_edges_transfer_via_center_without_falling(monkeypatch, target):
         question_started=beginning,
         questions=[{"seconds": 30}],
     )
-    for slot in range(24):
+    for slot in range(30):
         clock[0] = beginning
         p = SimpleNamespace(slot=slot, alive=True, motion={})
         p.motion = standing.spawn(p, beginning, 0)

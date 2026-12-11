@@ -134,7 +134,7 @@ def join(
                 select(func.count())
                 .select_from(Player)
                 .where(Player.room_id == room.id)
-            ) >= (100 if room.mode == "quiz" else 24):
+            ) >= (100 if room.mode == "quiz" else 30):
                 raise HTTPException(409, "room_full")
             db.add(
                 Player(

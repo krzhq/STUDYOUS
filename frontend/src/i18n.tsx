@@ -520,9 +520,9 @@ const rows: Record<string, [string, string, string]> = {
     "PDF, PPTX, DOCX немесе TXT таңдаңыз",
   ],
   uploadHint: [
-    "До 15 МБ · до 150 страниц · текстовый документ",
-    "Up to 15 MB · 150 pages · text-based document",
-    "15 МБ дейін · 150 бет · мәтіндік құжат",
+    "До 100 МБ · до 150 страниц · текстовый документ",
+    "Up to 100 MB · 150 pages · text-based document",
+    "100 МБ дейін · 150 бет · мәтіндік құжат",
   ],
   questionCount: [
     "Количество вопросов",

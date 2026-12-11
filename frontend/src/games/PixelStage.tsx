@@ -291,9 +291,9 @@ class BattleScene extends Phaser.Scene {
     }
     this.heroCanvas = document.createElement("canvas");
     this.heroCanvas.width = FRAME_WIDTH * FRAME_COUNT;
-    this.heroCanvas.height = 25 * FRAME_HEIGHT;
+    this.heroCanvas.height = 31 * FRAME_HEIGHT;
     const heroes = this.textures.addCanvas("characters", this.heroCanvas)!;
-    for (let row = 0; row < 25; row++)
+    for (let row = 0; row < 31; row++)
       for (let col = 0; col < FRAME_COUNT; col++) {
         heroes.add(
           row * FRAME_COUNT + col,
@@ -326,7 +326,7 @@ class BattleScene extends Phaser.Scene {
         Math.floor(is.width / 2),
         Math.floor(is.height / 2),
       );
-    for (let row = 0; row < 25; row++) {
+    for (let row = 0; row < 31; row++) {
       this.anims.create({
         key: "idle-" + row,
         frames: [0, 1, 0, 3, 0, 1, 2, 3].map((c) => ({

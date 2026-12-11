@@ -40,14 +40,14 @@ def edge_target(island, x, y, dx, dy):
         distance = math.hypot(tx - x, ty - y)
         alignment = ((tx - x) * dx + (ty - y) * dy) / max(1, distance * length)
         if alignment > 0.25:
-            candidates.append((distance, target))
-    return min(candidates)[1] if candidates else None
+            candidates.append((-alignment, distance, target))
+    return min(candidates)[2] if candidates else None
 
 
 def spawn(player, at, round_index):
     return {
         "x": WIDTH * (0.5 + ((player.slot % 5) - 2) * 0.031),
-        "y": HEIGHT * (0.5 + ((player.slot // 5) % 5 - 2) * 0.029),
+        "y": HEIGHT * (0.5 + ((player.slot // 5) % 6 - 2.5) * 0.029),
         "dx": 0,
         "dy": 0,
         "time": at.isoformat(),

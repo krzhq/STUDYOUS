@@ -184,6 +184,17 @@
   overflow: hidden;
   background: var(--paper);
 }
+.host-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 12px 0;
+}
+.is-game-full > .host-controls { grid-column: 1 / -1; margin: 0; }
+.pixel-game-shell > .host-controls { flex: 0 0 auto; padding: 8px 12px; margin: 0; background: var(--paper); }
+.room-qr { display: inline-flex; flex-direction: column; align-items: center; gap: 6px; margin: 12px; }
+.room-qr img { max-width: 100%; image-rendering: pixelated; border-radius: 8px; }
 .is-game-full > .room-header,
 .is-game-full > .pixel-roster,
 .is-game-full > .pixel-chat {

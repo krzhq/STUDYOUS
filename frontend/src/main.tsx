@@ -15,7 +15,7 @@ import { FeedbackModal } from "./Feedback";
 import { I18nProvider, useI18n, Lang } from "./i18n";
 import { AppProvider, useApp } from "./context";
 import { Avatar, Gate } from "./ui";
-import { Home } from "./pages/Home";
+import { Home, JoinForm } from "./pages/Home";
 import { NotFound } from "./pages/NotFound";
 import { Ceo } from "./pages/Ceo";
 import { Study, StudyWhile } from "./pages/Study";
@@ -179,6 +179,7 @@ function Shell() {
             transition={{ duration: 0.2 }}
           >
             <Routes location={location}>
+              <Route path="/join" element={<div className="container page"><JoinForm /></div>} />
               <Route path="/" element={<Home />} />
               <Route
                 path="/study"
@@ -199,9 +200,7 @@ function Shell() {
               <Route
                 path="/r404m"
                 element={
-                  <Gate>
-                    <Games />
-                  </Gate>
+                  user ? <Games /> : <div className="container page"><h1>{t("joinGame")}</h1><JoinForm /></div>
                 }
               />
               <Route

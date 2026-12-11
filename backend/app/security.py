@@ -154,6 +154,7 @@ def public_user(user):
         "name": user.name,
         "avatar": user.avatar,
         "role": user.role,
+        "is_guest": user.email.endswith("@guest.studyous.invalid"),
         "character": user.character,
         "character_revision": user.character_revision,
     }

@@ -21,6 +21,7 @@ import { JoinForm } from "./Home";
 import { FriendList } from "./Social";
 import { ModeCards } from "../games/ModeCards";
 import { PixelRoom, Podium } from "../games/PixelRoom";
+import { HostControls, RoomQR } from "../games/RoomTools";
 import type { GameMode } from "../games/types";
 interface Question {
   text: string;
@@ -558,6 +559,7 @@ export function RoomPage() {
     return () => {
       clearInterval(interval);
       window.removeEventListener("live-event", handler);
+      void post(`/rooms/${id}/leave`).catch(() => {});
     };
   }, [id, user?.id]);
   useEffect(() => {
@@ -586,6 +588,12 @@ export function RoomPage() {
       setBusy(false);
     }
   }
+  async function control(action: "finish" | "restart") {
+    setBusy(true);
+    try { receive(await post(`/rooms/${id}/control/${action}`)); }
+    catch (e) { error(e); }
+    finally { setBusy(false); }
+  }
   async function answer(choice: number) {
     setBusy(true);
     try {
@@ -612,6 +620,7 @@ export function RoomPage() {
         <PixelRoom
           room={room}
           onNext={next}
+          onControl={control}
           onAnswer={answer}
           busy={busy}
           onRefresh={load}
@@ -629,6 +638,7 @@ export function RoomPage() {
         </span>
         <span className="tag">{room.code}</span>
       </div>
+      {host && <HostControls status={room.status} busy={busy} onNext={next} onControl={control} />}
       {room.status === "lobby" ? (
         <>
           <div className="lobby-hero">
@@ -637,6 +647,7 @@ export function RoomPage() {
               {room.code.slice(0, 3)} {room.code.slice(3)}
             </h1>
             <Copy value={room.code} />
+            {host && <RoomQR code={room.code} />}
             <h2>{t("waiting")}</h2>
             {host && (
               <div className="row">

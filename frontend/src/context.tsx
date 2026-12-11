@@ -15,6 +15,7 @@ export interface User {
   name: string;
   avatar: string;
   role: "student" | "teacher";
+  is_guest?: boolean;
   email?: string;
   character: CharacterConfig;
   character_revision: number;

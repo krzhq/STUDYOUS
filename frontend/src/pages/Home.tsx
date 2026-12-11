@@ -9,15 +9,17 @@ import { Link, useNavigate } from "react-router-dom";
 import { Plus, Users, Clock3, BookOpen } from "lucide-react";
 import { useI18n } from "../i18n";
 import { useApp } from "../context";
-import { api, post } from "../api";
+import { api, post, setSession } from "../api";
 import { Duration, Modal } from "../ui";
 import { FriendList } from "./Social";
 
 export function JoinForm({ onJoined }: { onJoined?: () => void }) {
   const { t } = useI18n(),
-    { error } = useApp(),
+    { error, user, setUser, auth, loading } = useApp(),
     navigate = useNavigate();
-  const [code, setCode] = useState(""),
+  const [code, setCode] = useState(new URLSearchParams(location.search).get("code") || ""),
+    [name, setName] = useState(""),
+    [verified, setVerified] = useState(false),
     [busy, setBusy] = useState(false);
   return (
     <form
@@ -26,6 +28,16 @@ export function JoinForm({ onJoined }: { onJoined?: () => void }) {
         e.preventDefault();
         setBusy(true);
         try {
+          if (!user && !verified) {
+            await api("/rooms/code/" + code);
+            setVerified(true);
+            return;
+          }
+          if (!user) {
+            const session = await post("/auth/guest", { code, name });
+            setSession(session);
+            setUser(session.user);
+          }
           const room = await post("/rooms/join", { code });
           onJoined?.();
           navigate("/room/" + room.id);
@@ -48,11 +60,13 @@ export function JoinForm({ onJoined }: { onJoined?: () => void }) {
           minLength={6}
           required
           placeholder="000 000"
-          onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+          onChange={(e) => { setCode(e.target.value.replace(/\D/g, "")); setVerified(false); }}
         />
         <small>{t("sixDigits")}</small>
       </label>
-      <button className="button primary" disabled={busy}>
+      {!user && verified && <label>{t("name")}<input required autoFocus maxLength={60} value={name} onChange={e => setName(e.target.value)} /></label>}
+      {(!user || user.is_guest) && <p className="muted">{t("guestCharacterHint")} <button type="button" className="text-button" onClick={() => auth("register")}>{t("register")}</button></p>}
+      <button className="button primary" disabled={busy || loading}>
         {t(busy ? "loading" : "join")}
       </button>
     </form>
@@ -100,7 +114,7 @@ export function Home() {
               </button>
               <button
                 className="button outline"
-                onClick={() => (user ? setJoin(true) : auth())}
+                onClick={() => setJoin(true)}
               >
                 {t("joinGame")}
               </button>

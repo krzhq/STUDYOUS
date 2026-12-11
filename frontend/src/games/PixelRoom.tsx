@@ -24,6 +24,7 @@ import { CharacterView } from "../characters/CharacterView";
 import { loadAwardParts } from "./awards";
 import { downloadPhotoStory } from "./PhotoStories";
 import { StandingTouchControls } from "./StandingTouchControls";
+import { HostControls, RoomQR } from "./RoomTools";
 import "./games.css";
 const PixelStage = lazy(() => import("./PixelStage"));
 
@@ -203,18 +204,20 @@ export function Podium({ room }: { room: ArenaRoom }) {
 export function PixelRoom({
   room,
   onNext,
+  onControl,
   onAnswer,
   busy,
   onRefresh,
 }: {
   room: ArenaRoom;
   onNext: () => void;
+  onControl: (action: "finish" | "restart") => void;
   onAnswer: (choice: number) => void;
   busy: boolean;
   onRefresh: () => void;
 }) {
   const { t } = useI18n(),
-    { user, error } = useApp(),
+    { user, error, auth } = useApp(),
     audio = useRef(new GameAudio());
   const [sound, setSound] = useState(false),
     [invite, setInvite] = useState(false),
@@ -296,6 +299,7 @@ export function PixelRoom({
           {t("reconnecting")}
         </p>
       )}
+      {user?.is_guest && !full && <p className="muted">{t("guestCharacterHint")} <button className="text-button" onClick={() => auth("register")}>{t("register")}</button></p>}
       {lobby && (
         <div className="pixel-lobby">
           <div>
@@ -304,6 +308,7 @@ export function PixelRoom({
               {room.code.slice(0, 3)} {room.code.slice(3)}
             </h1>
             <Copy value={room.code} />
+            {host && <RoomQR code={room.code} />}
           </div>
           <div>
             <h2>{t("waiting")}</h2>
@@ -348,6 +353,7 @@ export function PixelRoom({
           "pixel-game-shell " + (room.mode === "standing" ? "sky-shell" : "")
         }
       >
+        {host && <HostControls status={room.status} busy={busy} onNext={onNext} onControl={onControl} />}
         <div className="pixel-toolbar">
           <span>
             {!lobby && !finished && !host && own && !own.alive

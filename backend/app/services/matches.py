@@ -14,7 +14,7 @@ from threading import RLock
 from types import SimpleNamespace
 
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from ..database import SessionLocal, run_db
@@ -51,6 +51,8 @@ class Match:
     title: str
     touched: datetime = field(default_factory=now)
     saved_revision: int = -1
+    departed: set = field(default_factory=set)
+    replay: bool = False
 
     def views(self, user_ids):
         current = [
@@ -216,6 +218,8 @@ class Matches:
         if room.mode == "standing":
             standing.simulate_players(room, state.players.values())
             for p in state.players.values():
+                if p.motion.get("hop"):
+                    standing.land(p.motion, now())
                 choice = p.motion.get("choice")
                 if (
                     p.alive
@@ -258,12 +262,6 @@ class Matches:
                 raise HTTPException(404, "not_found")
             room = state.room
             if room.status == "question":
-                if (
-                    room.mode != "quiz"
-                    and (now() - room.question_started).total_seconds()
-                    < room.questions[room.question_index]["seconds"]
-                ):
-                    raise HTTPException(409, "round_in_progress")
                 self.resolve(state)
             elif room.status in ("lobby", "reveal"):
                 if room.status == "lobby" and self.admissions.get(room.code):
@@ -283,6 +281,42 @@ class Matches:
                 ):
                     raise HTTPException(409, "round_transition")
                 self.advance(state)
+            return deepcopy(state.views([user_id])[user_id]), self.events(state)
+
+    def control(self, room_id, user_id, action):
+        with self.lock:
+            state = self.member(room_id, user_id, host=True)
+            if state is None:
+                raise HTTPException(404, "not_found")
+            room = state.room
+            if action == "finish":
+                if room.status == "question":
+                    self.resolve(state)
+                room.status = "finished"
+                room.result_reason = "teacher_finished"
+            else:
+                if room.status != "finished":
+                    raise HTTPException(409, "game_started")
+                state.players = {u: p for u, p in state.players.items() if u not in state.departed}
+                state.answers = {}
+                inputs.acknowledge(inputs.for_room(room_id))
+                state.replay = True
+                room.status = "lobby"
+                room.question_index = -1
+                room.question_started = room.resolved_at = None
+                room.finish_after_reveal = False
+                room.result_reason = ""
+                room.round_outcome = {}
+                for p in state.players.values():
+                    p.score = p.correct_count = p.response_ms = 0
+                    p.alive = True
+                    p.health_units = len(room.questions)
+                    p.eliminated_round = None
+                    p.motion = {}
+                if len(state.players) >= (1 if room.mode == "quiz" else 2):
+                    self.advance(state)
+            room.revision += 1
+            self.checkpoint(state)
             return deepcopy(state.views([user_id])[user_id]), self.events(state)
 
     def answer(self, room_id, user_id, data):
@@ -464,6 +498,9 @@ def save_checkpoint(state):
         if applied is None:
             db.rollback()
             return
+        if state.replay:
+            db.execute(delete(Answer).where(Answer.room_id == room.id))
+            db.execute(delete(Player).where(Player.room_id == room.id, Player.user_id.not_in(list(state.players))))
         for p in state.players.values():
             db.execute(
                 update(Player)
@@ -524,7 +561,12 @@ def save_checkpoint(state):
                         response_ms=p.response_ms,
                         score=p.score,
                     )
-                    .on_conflict_do_nothing(index_elements=["room_id", "user_id"])
+                    .on_conflict_do_update(
+                        index_elements=["room_id", "user_id"],
+                        set_={"rank": ranks[p.user_id], "health_units": p.health_units,
+                              "correct_count": p.correct_count, "response_ms": p.response_ms,
+                              "score": p.score, "created_at": now()},
+                    )
                 )
         db.commit()
 

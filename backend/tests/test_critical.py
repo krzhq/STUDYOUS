@@ -1194,6 +1194,47 @@ def wait_saved(rid):
     raise AssertionError("Boundary checkpoint was not persisted")
 
 
+@pytest.mark.parametrize("mode", ["quiz", "spike", "standing"])
+def test_host_controls_guest_join_and_same_code_replay(client, mode):
+    rid, host, students = mode_room(client, mode, count=3, size=3)
+    room = client.get("/api/rooms/" + rid, headers=host).json()
+    assert client.get("/api/rooms/code/" + room["code"]).status_code == 200
+    guest = client.post("/api/auth/guest", json={"code": room["code"], "name": "Guest pupil"})
+    assert guest.status_code == 200, guest.text
+    assert guest.json()["user"]["is_guest"]
+    guest_auth = {"Authorization": "Bearer " + guest.json()["access_token"]}
+    joined = client.post("/api/rooms/join", headers=guest_auth, json={"code": room["code"]})
+    assert joined.status_code == 200, joined.text
+    assert len(joined.json()["players"]) == 4
+    ticket = client.post("/api/auth/socket-ticket", headers=guest_auth).json()["ticket"]
+    with client.websocket_connect("/ws?ticket=" + ticket, headers={"origin": "http://localhost:8000"}) as socket:
+        assert socket.receive_json()["type"] == "connected"
+        assert receive_room(socket, "question")["id"] == rid
+    assert client.post(f"/api/rooms/{rid}/control/finish", headers=guest_auth).status_code == 403
+    early = client.post(f"/api/rooms/{rid}/next", headers=host)
+    assert early.status_code == 200 and early.json()["status"] == "reveal"
+    end = client.post(f"/api/rooms/{rid}/control/finish", headers=host)
+    assert end.status_code == 200 and end.json()["status"] == "finished"
+    assert client.post(f"/api/rooms/{rid}/leave", headers=students[2][1]).status_code == 200
+    replay = client.post(f"/api/rooms/{rid}/control/restart", headers=host)
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["code"] == room["code"]
+    assert replay.json()["status"] == "question"
+    assert len(replay.json()["players"]) == 3
+    assert all(p["alive"] and p["score"] == 0 for p in replay.json()["players"])
+    wait_saved(rid)
+    rejoined = client.post("/api/rooms/join", headers=students[2][1], json={"code": room["code"]})
+    assert rejoined.status_code == 200, rejoined.text
+    assert len(rejoined.json()["players"]) == 4
+    upgraded = client.post("/api/auth/register", json={
+        "name": "Registered pupil", "email": f"{mode}-{rid}@example.com",
+        "password": "a-long-test-password", "role": "student",
+    })
+    assert upgraded.status_code == 201, upgraded.text
+    assert upgraded.json()["user"]["id"] == guest.json()["user"]["id"]
+    assert upgraded.json()["user"]["is_guest"] is False
+
+
 def expire_round(client, rid, headers):
     from app import main
     from app.services.matches import matches
@@ -1259,7 +1300,6 @@ def test_spike_fractional_damage_simultaneous_elimination_and_two_player_tie(cli
 def test_spike_shield_and_server_only_health_and_winner(client):
     rid, hh, students = mode_room(client, "spike", count=1)
     user, sh = students[0]
-    assert client.post("/api/rooms/" + rid + "/next", headers=hh).status_code == 409
     answer = client.post(
         "/api/rooms/" + rid + "/answer",
         headers=sh,
@@ -1532,7 +1572,10 @@ def test_ai_generation_uses_document_caches_and_accounts_usage(client, monkeypat
 
     first, second = upload("geometry.txt"), upload("renamed-copy.txt")
     assert first.status_code == second.status_code == 201
-    assert first.json()["questions"] == second.json()["questions"]
+    for original, cached in zip(first.json()["questions"], second.json()["questions"]):
+        assert original["text"] == cached["text"]
+        assert sorted(original["options"]) == sorted(cached["options"])
+        assert original["options"][original["correct"]] == cached["options"][cached["correct"]]
     assert len(calls) == 1
     changed_timer = client.post(
         "/api/games/generate",

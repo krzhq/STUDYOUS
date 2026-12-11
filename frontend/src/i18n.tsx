@@ -519,6 +519,10 @@ const rows: Record<string, [string, string, string]> = {
     "Choose a PDF, PPTX, DOCX or TXT",
     "PDF, PPTX, DOCX немесе TXT таңдаңыз",
   ],
+  guestCharacterHint: ["Играйте без регистрации. Создайте аккаунт, чтобы настроить персонажа.", "Play as a guest. Register to customize your character.", "Тіркелмей ойнаңыз. Кейіпкерді өзгерту үшін тіркеліңіз."],
+  endGame: ["Завершить игру", "End game", "Ойынды аяқтау"],
+  playAgain: ["Ещё раз", "Play again", "Қайта ойнау"],
+  scanJoin: ["Сканируйте, чтобы войти", "Scan to join", "Қосылу үшін сканерлеңіз"],
   uploadHint: [
     "До 100 МБ · до 150 страниц · текстовый документ",
     "Up to 100 MB · 150 pages · text-based document",

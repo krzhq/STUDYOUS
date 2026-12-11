@@ -1,5 +1,6 @@
 import jwt
 import math
+import secrets
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import delete, select
@@ -10,6 +11,8 @@ from ..config import settings
 from ..database import get_db
 from ..models import Credential, User, now
 from ..schemas import Login, ProfileIn, Register
+from pydantic import BaseModel, Field
+from ..models import Room
 from ..security import (
     DUMMY_HASH,
     access_token,
@@ -24,6 +27,27 @@ from ..security import (
 )
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+
+class GuestIn(BaseModel):
+    code: str = Field(pattern=r"^\d{6}$")
+    name: str = Field(min_length=1, max_length=60)
+
+
+@router.post("/guest", dependencies=[Depends(safe_origin)])
+def guest(data: GuestIn, request: Request, response: Response,
+          db: Session = Depends(get_db, scope="function")):
+    if not data.name.strip():
+        raise HTTPException(422, "validation_error")
+    if not db.scalar(select(Room.id).where(Room.code == data.code)):
+        raise HTTPException(404, "room_not_found")
+    rate_limit(db, f"guest:{request.client.host}", 120, 3600)
+    user = User(email=f"guest-{secrets.token_hex(16)}@guest.studyous.invalid",
+                password_hash="!guest", name=data.name.strip(), role="student",
+                avatar=data.name.strip()[0].upper())
+    db.add(user)
+    db.flush()
+    return tokens(db, user, response)
 
 
 def session_response(user, response, raw, expiry):
@@ -65,12 +89,23 @@ def register(
         avatar=data.name[0].upper(),
         timezone=data.timezone,
     )
-    db.add(user)
+    credential = db.get(Credential, digest(request.cookies.get("studyous_refresh", "")))
+    previous = db.get(User, credential.user_id) if credential and credential.kind == "refresh" and credential.expires_at > now() else None
+    if previous and previous.email.endswith("@guest.studyous.invalid"):
+        # Registration upgrades the guest identity, keeping its room and results.
+        previous.email, previous.name = user.email, user.name
+        previous.password_hash, previous.role = user.password_hash, user.role
+        previous.timezone = user.timezone
+        user = previous
+    else:
+        db.add(user)
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "email_exists")
+    from ..services.matches import matches
+    matches.update_user({**public_user(user), "email": user.email})
     return tokens(db, user, response)
 
 

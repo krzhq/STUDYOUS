@@ -9,7 +9,7 @@ export default async function authProxy(req, res) {
     res.end(JSON.stringify({ detail }));
   };
   const path = new URL(req.url || "/", "http://internal").pathname.replace(/\/$/, "");
-  if (!/^\/api\/auth\/(register|login|refresh|restore|logout|me|socket-ticket)$/.test(path)) return fail(404, "not_found");
+  if (!/^\/api\/auth\/(register|guest|login|refresh|restore|logout|me|socket-ticket)$/.test(path)) return fail(404, "not_found");
   const method = req.method || "GET";
   const allowed = path.endsWith("/me") ? ["GET", "PATCH"] : ["POST"];
   if (!allowed.includes(method)) {

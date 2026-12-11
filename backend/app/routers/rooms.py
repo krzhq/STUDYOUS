@@ -29,6 +29,14 @@ from ..services.rooms import (
 router = APIRouter(prefix="/api/rooms", tags=["rooms"])
 
 
+@router.get("/code/{code}")
+def lookup_code(code: str, db: Session = Depends(get_db, scope="function")):
+    room = db.scalar(select(Room).where(Room.code == code))
+    if not room:
+        raise HTTPException(404, "room_not_found")
+    return {"code": room.code}
+
+
 def prepare_response(db, room, user_id, notify=True):
     state = matches.mount(db, room)
     db.commit()
@@ -109,10 +117,11 @@ def join(
                 (s for s in matches.rooms.values() if s.room.code == data.code), None
             )
             if live and live.room.status != "lobby":
-                matches.member(live.room.id, user.id)
-                result, events = live.views([user.id])[user.id], matches.events(live)
-                background.add_task(publish, events)
-                return result
+                if user.id in live.players or user.id == live.room.host_id:
+                    live.departed.discard(user.id)
+                    result, events = live.views([user.id])[user.id], matches.events(live)
+                    background.add_task(publish, events)
+                    return result
         rate_limit(db, f"join:{user.id}", 20)
         room = db.scalar(select(Room).where(Room.code == data.code).with_for_update())
         if not room or room.created_at < now() - timedelta(days=2):
@@ -123,24 +132,21 @@ def join(
         if room.host_id != user.id and not existing:
             if user.role != "student":
                 raise HTTPException(403, "student_required")
-            if room.status != "lobby":
+            if room.status == "finished":
                 raise HTTPException(409, "game_started")
             count = db.scalar(
                 select(func.count())
                 .select_from(Player)
                 .where(Player.room_id == room.id)
             )
-            if db.scalar(
-                select(func.count())
-                .select_from(Player)
-                .where(Player.room_id == room.id)
-            ) >= (100 if room.mode == "quiz" else 30):
+            if count >= (100 if room.mode == "quiz" else 30):
                 raise HTTPException(409, "room_full")
+            used_slots = set(db.scalars(select(Player.slot).where(Player.room_id == room.id)).all())
             db.add(
                 Player(
                     room_id=room.id,
                     user_id=user.id,
-                    slot=count,
+                    slot=next(i for i in range(100) if i not in used_slots),
                     health_units=len(room.questions),
                 )
             )
@@ -152,6 +158,23 @@ def join(
         ):
             invite.status = "accepted"
         db.commit()
+        player = db.scalar(select(Player).where(Player.room_id == room.id, Player.user_id == user.id))
+        joined_player = plain(player) if player else None
+        joined_user = plain(db.get(User, user.id))
+        with matches.lock:
+            live = matches.rooms.get(room.id)
+            if live:
+                live.departed.discard(user.id)
+                if user.id != room.host_id and user.id not in live.players:
+                    if live.replay:
+                        joined_player.score = joined_player.correct_count = joined_player.response_ms = 0
+                        joined_player.alive = True
+                        joined_player.health_units = len(live.room.questions)
+                        joined_player.eliminated_round = None
+                        joined_player.motion = {}
+                    live.players[user.id] = joined_player
+                    live.users[user.id] = joined_user
+                    live.room.revision += 1
         result, events = prepare_response(db, room, user.id)
         background.add_task(publish, events)
         return result
@@ -166,6 +189,8 @@ def get_room(
 ):
     result = matches.view(room_id, user.id)
     if result is not None:
+        with matches.lock:
+            matches.rooms[room_id].departed.discard(user.id)
         return result
     room = member_room(db, room_id, user)
     result, events = prepare_response(db, room, user.id)
@@ -212,6 +237,28 @@ def answer(
             {"detail": "question_closed"}, status_code=409, background=background
         )
     return result
+
+
+@router.post("/{room_id}/control/{action}")
+def control(room_id: str, action: str, background: BackgroundTasks,
+            user: User = Depends(teacher), db: Session = Depends(get_db, scope="function")):
+    if action not in ("finish", "restart"):
+        raise HTTPException(404, "not_found")
+    if matches.view(room_id, user.id) is None:
+        matches.mount(db, member_room(db, room_id, user, host=True))
+    db.close()
+    result, events = matches.control(room_id, user.id, action)
+    background.add_task(publish, events)
+    return result
+
+
+@router.post("/{room_id}/leave")
+def leave(room_id: str, user: User = Depends(room_user)):
+    with matches.lock:
+        state = matches.member(room_id, user.id)
+        if state:
+            state.departed.add(user.id)
+    return {"ok": True}
 
 
 @router.post("/{room_id}/messages")
